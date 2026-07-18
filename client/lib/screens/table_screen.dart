@@ -1,0 +1,1238 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+
+import '../audio/sfx.dart';
+import '../audio/voice.dart';
+import '../models/game_models.dart';
+import '../net/ws_client.dart';
+import '../storage/local_prefs.dart';
+import '../widgets/action_bar.dart';
+import '../widgets/countdown_ring.dart';
+import '../widgets/player_avatar.dart';
+import '../widgets/playing_card.dart';
+import '../widgets/prop_flight.dart';
+import 'lobby_screen.dart';
+
+class TableScreen extends StatefulWidget {
+  final PokClient client;
+
+  const TableScreen({super.key, required this.client});
+
+  @override
+  State<TableScreen> createState() => _TableScreenState();
+}
+
+class _TableScreenState extends State<TableScreen> {
+  final _chatCtrl = TextEditingController();
+  final _chatScroll = ScrollController();
+  bool _showChat = false;
+  bool _showRank = false;
+  PropEvent? _flying;
+  int? _lastHandNumber;
+  int? _lastCurrentSeat;
+  int _lastChatLen = 0;
+  final Map<int, String?> _lastActions = {};
+  Timer? _tick;
+  int _secondsLeft = 0;
+  double _countdownProgress = 1;
+  final Map<int, String> _bubbles = {};
+  Timer? _bubbleClear;
+  bool _leaving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.client.addListener(_onUpdate);
+    final room = widget.client.room;
+    _lastHandNumber = room?.handNumber;
+    _lastCurrentSeat = room?.currentSeat;
+    _lastChatLen = widget.client.liveChat.length;
+    for (final s in room?.seats ?? []) {
+      _lastActions[s.seat] = s.lastAction;
+    }
+    _tick = Timer.periodic(const Duration(milliseconds: 200), (_) => _updateCountdown());
+    _updateCountdown();
+    final code = widget.client.room?.roomCode;
+    if (code != null && code.isNotEmpty) {
+      LocalPrefs.instance.lastRoomCode = code;
+    }
+  }
+
+  void _updateCountdown() {
+    final room = widget.client.room;
+    final deadline = room?.actionDeadline;
+    final total = (room?.actionTimeoutSec ?? 30).toDouble();
+    if (deadline == null || room == null) {
+      if (_secondsLeft != 0 || _countdownProgress != 1) {
+        setState(() {
+          _secondsLeft = 0;
+          _countdownProgress = 1;
+        });
+      }
+      return;
+    }
+    final leftMs = deadline - DateTime.now().millisecondsSinceEpoch;
+    final sec = (leftMs / 1000).ceil().clamp(0, room.actionTimeoutSec);
+    final progress = (leftMs / (total * 1000)).clamp(0.0, 1.0);
+    if (sec != _secondsLeft || (progress - _countdownProgress).abs() > 0.01) {
+      setState(() {
+        _secondsLeft = sec;
+        _countdownProgress = progress;
+      });
+    }
+  }
+
+  void _goLobby() {
+    if (_leaving || !mounted) return;
+    _leaving = true;
+    _tick?.cancel();
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => LobbyScreen(client: widget.client)),
+    );
+  }
+
+  void _onUpdate() {
+    if (!mounted || _leaving) return;
+
+    if (widget.client.kickMessage != null) {
+      final msg = widget.client.kickMessage!;
+      widget.client.clearKick();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      _goLobby();
+      return;
+    }
+
+    if (widget.client.lastError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.client.lastError!)),
+      );
+      widget.client.clearError();
+    }
+
+    if (widget.client.lastHandResult != null) {
+      final r = widget.client.lastHandResult!;
+      Sfx.instance.win();
+      if (r.winners.isNotEmpty) {
+        Voice.instance.win(r.winners.first.name);
+      }
+      _showResult(r);
+      widget.client.clearHandResult();
+    }
+
+    if (widget.client.lastProp != null) {
+      final p = widget.client.lastProp!;
+      widget.client.clearProp();
+      Sfx.instance.prop(p.prop);
+      Voice.instance.prop(p.fromName, p.label);
+      setState(() => _flying = p);
+    }
+
+    final room = widget.client.room;
+    if (room == null) {
+      _goLobby();
+      return;
+    }
+
+    // new hand deal sound
+    if (_lastHandNumber != null && room.handNumber > _lastHandNumber!) {
+      Sfx.instance.deal();
+      Voice.instance.startGame();
+    }
+    _lastHandNumber = room.handNumber;
+
+    // action sounds + 中文口播
+    for (final s in room.seats) {
+      final prev = _lastActions[s.seat];
+      if (s.lastAction != null &&
+          s.lastAction != prev &&
+          s.lastAction != 'blind') {
+        final mine = s.seat == room.yourSeat;
+        Sfx.instance.action(
+          s.lastAction,
+          name: mine ? null : s.name,
+          withVoice: true,
+        );
+      }
+      _lastActions[s.seat] = s.lastAction;
+    }
+
+    // your turn
+    if (room.currentSeat != null &&
+        room.currentSeat == room.yourSeat &&
+        room.currentSeat != _lastCurrentSeat &&
+        room.legalActions != null) {
+      Sfx.instance.yourTurn();
+      Voice.instance.yourTurn();
+      HapticFeedback.mediumImpact();
+    }
+    _lastCurrentSeat = room.currentSeat;
+
+    if (room.awaitingReady && !room.youReady) {
+      // 轻提示一次即可，用 handNumber 防刷
+    }
+
+    // chat ping + 座位气泡
+    if (widget.client.liveChat.length > _lastChatLen) {
+      final m = widget.client.liveChat.last;
+      _bubbles[m.seat] = m.text;
+      _bubbleClear?.cancel();
+      _bubbleClear = Timer(const Duration(seconds: 3), () {
+        if (mounted) setState(() => _bubbles.remove(m.seat));
+      });
+      Sfx.instance.chat();
+      if (_showChat) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_chatScroll.hasClients) {
+            _chatScroll.jumpTo(_chatScroll.position.maxScrollExtent);
+          }
+        });
+      }
+    }
+    _lastChatLen = widget.client.liveChat.length;
+
+    _updateCountdown();
+    setState(() {});
+  }
+
+  Future<void> _showResult(HandResult result) async {
+    if (!mounted) return;
+    final text = result.winners
+        .map((w) => '${w.name} +${w.amount}（${w.handRank}）')
+        .join('\n');
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A2E24),
+        title: Text('本局结算',
+            style: GoogleFonts.notoSansSc(color: const Color(0xFFC9A227))),
+        content: Text(text.isEmpty ? '无人获胜' : text,
+            style: GoogleFonts.notoSansSc(color: Colors.white)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('好的', style: TextStyle(color: Color(0xFFC9A227))),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    widget.client.removeListener(_onUpdate);
+    _tick?.cancel();
+    _bubbleClear?.cancel();
+    _chatCtrl.dispose();
+    _chatScroll.dispose();
+    super.dispose();
+  }
+
+  bool get _isHost {
+    final r = widget.client.room;
+    final id = widget.client.playerId;
+    return r != null && id != null && r.hostId == id;
+  }
+
+  void _showRulesDialog() {
+    final room = widget.client.room;
+    final maxR = room?.settings.maxRaise ?? 200;
+    final sb = room?.smallBlind ?? 5;
+    final bb = room?.bigBlind ?? 10;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A2E24),
+        title: Text('玩法规则',
+            style: GoogleFonts.notoSansSc(
+                color: const Color(0xFFC9A227), fontWeight: FontWeight.w700)),
+        content: SingleChildScrollView(
+          child: Text(
+            '本房：$sb/$bb，单次加注上限 $maxR\n\n'
+            '【ALL IN 与跟注】\n'
+            '· ALL IN = 加到当次最大注（当前注额 + 上限 $maxR），不是无条件梭光全部筹码\n'
+            '· 所有能行动的人都跟齐后：发下一张/下一组公共牌；河牌圈跟齐后直接比牌\n'
+            '· 若其余玩家筹码都已打光、只剩你还能下注：自动发完五张公共牌并摊牌\n'
+            '· 你加注 200、对方筹码不足：对方可跟注其全部剩余；多出来没人跟的部分退回给你；'
+            '比牌时用边池结算（短码只参与自己押进的那部分底池）\n'
+            '· 有人 ALL IN 时语音播报 ALL IN！\n\n'
+            '【本房特色 · 与标准德州的差异】\n'
+            '1. 翻前：中间位只能弃/跟，仅大盲可加注/ALL IN；有注不能过牌\n'
+            '2. 翻牌起：所有人可加注\n'
+            '3. 标准无限注的 ALL IN=押上全部剩余；本房 ALL IN=加满单次上限\n',
+            style: GoogleFonts.notoSansSc(
+                color: Colors.white, fontSize: 13, height: 1.45),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('知道了', style: TextStyle(color: Color(0xFFC9A227))),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _onAvatarTap(SeatModel s) async {
+    final room = widget.client.room;
+    if (room == null) return;
+    await Sfx.instance.click();
+    if (s.seat == room.yourSeat) {
+      final id = await showAvatarPicker(
+        context,
+        widget.client.avatarId,
+        onUpload: (b64, mime) async {
+          await widget.client.uploadAvatarAndPersist(b64, mime);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('头像已保存到本机，下次自动带上')),
+            );
+          }
+        },
+      );
+      if (id != null) widget.client.setAvatar(id);
+      return;
+    }
+    final prop = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xF0141E28),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('互动 · ${s.name}',
+                  style: GoogleFonts.notoSansSc(
+                    color: const Color(0xFFFFD54F),
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  )),
+              const SizedBox(height: 6),
+              Text('欢乐互动，轻松一刻',
+                  style: GoogleFonts.notoSansSc(
+                      color: const Color(0xFF90A4AE), fontSize: 12)),
+              const SizedBox(height: 16),
+              GridView.count(
+                shrinkWrap: true,
+                crossAxisCount: 3,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 1.05,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (final p in propOptions)
+                    _propTile(p.$1, p.$2, () => Navigator.pop(ctx, p.$1)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (prop != null) widget.client.throwProp(s.seat, prop);
+  }
+
+  Widget _propTile(String id, String label, VoidCallback onTap) {
+    final colors = {
+      'egg': const Color(0xFFF9A825),
+      'tomato': const Color(0xFFE53935),
+      'flower': const Color(0xFFEC407A),
+      'clap': const Color(0xFFFFA726),
+      'beer': const Color(0xFFFFCA28),
+      'brick': const Color(0xFF8D6E63),
+    };
+    final icons = {
+      'egg': Icons.egg,
+      'tomato': Icons.spa,
+      'flower': Icons.local_florist,
+      'clap': Icons.front_hand,
+      'beer': Icons.sports_bar,
+      'brick': Icons.square_rounded,
+    };
+    return Material(
+      color: colors[id] ?? const Color(0xFF455A64),
+      borderRadius: BorderRadius.circular(14),
+      elevation: 3,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icons[id] ?? Icons.celebration, color: Colors.white, size: 34),
+            const SizedBox(height: 6),
+            Text(label,
+                style: GoogleFonts.notoSansSc(
+                    color: Colors.white, fontWeight: FontWeight.w700)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final room = widget.client.room;
+    if (room == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    final myTurn = room.legalActions != null &&
+        room.yourSeat != null &&
+        room.currentSeat == room.yourSeat;
+    final your = room.yourSeat ?? 0;
+
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF0E2A1C), Color(0xFF061410)],
+          ),
+        ),
+        child: SafeArea(
+          child: Stack(
+            children: [
+              Column(
+                children: [
+                  _topBar(room),
+                  if (myTurn)
+                    Container(
+                      width: double.infinity,
+                      color: const Color(0x55C9A227),
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (room.actionDeadline != null) ...[
+                            CountdownRing(
+                              progress: _countdownProgress,
+                              secondsLeft: _secondsLeft,
+                              size: 36,
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          Text(
+                            '轮到你行动',
+                            style: GoogleFonts.notoSansSc(
+                              color: const Color(0xFFFFF8E1),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Expanded(child: _table(room)),
+                  if (room.isWaiting) _waitingBar(room),
+                  if (myTurn && room.legalActions != null)
+                    ActionBar(
+                      legal: room.legalActions!,
+                      pot: room.pot,
+                      onAction: (a, {amount}) =>
+                          widget.client.action(a, amount: amount),
+                    ),
+                  if (_showChat) _chatBox(),
+                ],
+              ),
+              if (_showRank) _rankPanel(room),
+              if (_flying != null)
+                PropFlightOverlay(
+                  event: _flying!,
+                  from: seatAlignment(_flying!.fromSeat, your, room.maxSeats),
+                  to: seatAlignment(_flying!.toSeat, your, room.maxSeats),
+                  onDone: () {
+                    if (mounted) setState(() => _flying = null);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _manualReconnect() async {
+    await Sfx.instance.click();
+    final name = LocalPrefs.instance.nickname;
+    final code = widget.client.room?.roomCode ?? LocalPrefs.instance.lastRoomCode;
+    if (name.isEmpty || code.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('缺少昵称或房间号，请回大厅填写后重连')),
+      );
+      return;
+    }
+    try {
+      await widget.client.disconnect(keepSession: true);
+      await widget.client.connect();
+      if (!widget.client.connected) {
+        throw Exception(widget.client.lastError ?? '连接失败');
+      }
+      widget.client.reconnectRoom(code, name);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('正在重连…')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  int _myChips(RoomState room) {
+    final seat = room.yourSeat;
+    if (seat == null) return -1;
+    for (final s in room.seats) {
+      if (s.seat == seat) return s.chips;
+    }
+    return -1;
+  }
+
+  Future<void> _showPayQrDialog(RoomState room) async {
+    final broke = _myChips(room) == 0;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A2E24),
+        title: Text(
+          '补筹通道',
+          style: GoogleFonts.notoSansSc(
+            color: const Color(0xFFC9A227),
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '付款 20 元后获得 100 筹码积分',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.notoSansSc(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '仅展示收款码，无真实支付回调',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.notoSansSc(
+                  color: const Color(0xFF90A4AE),
+                  fontSize: 11,
+                ),
+              ),
+              const SizedBox(height: 12),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.asset(
+                  'assets/images/pay_qr.jpg',
+                  fit: BoxFit.contain,
+                  width: 240,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('关闭',
+                style: GoogleFonts.notoSansSc(color: Colors.white70)),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              // 小彩蛋：只有积分为 0 才向服务端申请发放；有余额则不给
+              if (broke) {
+                widget.client.claimBrokeBonus();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('小彩蛋：破产补助 100 筹码已到账（娱乐用）')),
+                );
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('已有筹码，本次不发放（扫码仅供娱乐）')),
+                );
+              }
+            },
+            child: Text(
+              '我已付款',
+              style: GoogleFonts.notoSansSc(
+                color: const Color(0xFFC9A227),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _topBar(RoomState room) {
+    final offline = !widget.client.connected;
+    final broke = _myChips(room) == 0;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+      child: Row(
+        children: [
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+            onPressed: _leaving
+                ? null
+                : () {
+                    Sfx.instance.click();
+                    widget.client.leaveRoom();
+                    _goLobby();
+                  },
+            icon: const Icon(Icons.arrow_back, color: Color(0xFFE8D5A3)),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: room.roomCode));
+                    LocalPrefs.instance.lastRoomCode = room.roomCode;
+                    Sfx.instance.click();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('房间号已复制，可用「手动重连」')),
+                    );
+                  },
+                  child: Text(
+                    offline
+                        ? '房间 ${room.roomCode} ·已断线'
+                        : '房间 ${room.roomCode}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.notoSansSc(
+                      color: offline
+                          ? const Color(0xFFEF9A9A)
+                          : const Color(0xFFC9A227),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${_phaseLabel(room.phase)} · ${room.smallBlind}/${room.bigBlind} · 加注≤${room.settings.maxRaise}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.notoSansSc(
+                      color: const Color(0xFF9BB59A), fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          if (broke)
+            IconButton(
+              tooltip: '补筹',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+              onPressed: () {
+                Sfx.instance.click();
+                _showPayQrDialog(room);
+              },
+              icon: const Icon(Icons.qr_code_2, color: Color(0xFFFFD54F)),
+            ),
+          IconButton(
+            tooltip: '玩法规则',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+            onPressed: () {
+              Sfx.instance.click();
+              _showRulesDialog();
+            },
+            icon: const Icon(Icons.menu_book_outlined, color: Color(0xFFE8D5A3)),
+          ),
+          IconButton(
+            tooltip: '手动重连',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+            onPressed: _manualReconnect,
+            icon: Icon(
+              Icons.refresh,
+              color: offline
+                  ? const Color(0xFF81C784)
+                  : const Color(0xFFE8D5A3),
+            ),
+          ),
+          IconButton(
+            tooltip: '积分榜',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+            onPressed: () {
+              Sfx.instance.click();
+              setState(() {
+                _showRank = !_showRank;
+                if (_showRank) _showChat = false;
+              });
+            },
+            icon: Icon(Icons.leaderboard,
+                color: _showRank
+                    ? const Color(0xFFC9A227)
+                    : const Color(0xFFE8D5A3)),
+          ),
+          IconButton(
+            tooltip: '聊天',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+            onPressed: () {
+              Sfx.instance.click();
+              setState(() {
+                _showChat = !_showChat;
+                if (_showChat) _showRank = false;
+              });
+            },
+            icon: Icon(Icons.chat_bubble_outline,
+                color: _showChat
+                    ? const Color(0xFFC9A227)
+                    : const Color(0xFFE8D5A3)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _phaseLabel(String phase) {
+    switch (phase) {
+      case 'waiting':
+        return '等待开始';
+      case 'preflop':
+        return '翻牌前';
+      case 'flop':
+        return '翻牌';
+      case 'turn':
+        return '转牌';
+      case 'river':
+        return '河牌';
+      case 'showdown':
+        return '摊牌';
+      case 'hand_over':
+        return '结算中';
+      default:
+        return phase;
+    }
+  }
+
+  Widget _waitingBar(RoomState room) {
+    final betweenHands = room.awaitingReady;
+    final needReady = room.seats.where((s) => s.chips > 0).length;
+    final readyCount = room.readySeats.length;
+    final broke = _myChips(room) == 0;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+      decoration: const BoxDecoration(
+        color: Color(0xE6102018),
+        border: Border(top: BorderSide(color: Color(0x55C9A227))),
+      ),
+      child: Column(
+        children: [
+          if (broke) ...[
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  Sfx.instance.click();
+                  _showPayQrDialog(room);
+                },
+                icon: const Icon(Icons.qr_code_2),
+                label: Text(
+                  '筹码为 0 · 扫码补筹（付20得100）',
+                  style: GoogleFonts.notoSansSc(fontWeight: FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2E7D32),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          Text(
+            betweenHands
+                ? '核对牌面后请点准备（$readyCount/$needReady）'
+                : (_isHost ? '可添加机器人，凑齐后开始（最多6人）' : '等待房主开始…'),
+            style: GoogleFonts.notoSansSc(color: const Color(0xFFE8D5A3)),
+          ),
+          if (betweenHands) ...[
+            const SizedBox(height: 8),
+            Text(
+              '所有有筹码的玩家准备后自动开下一局',
+              style: GoogleFonts.notoSansSc(
+                color: const Color(0xFF9BB59A),
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: room.youReady
+                    ? null
+                    : () {
+                        Sfx.instance.click();
+                        widget.client.ready();
+                      },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFC9A227),
+                  foregroundColor: const Color(0xFF1A1200),
+                  disabledBackgroundColor: const Color(0xFF556B2F),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                child: Text(
+                  room.youReady ? '已准备，等待其他人…' : '准备（可以开下一局）',
+                  style: GoogleFonts.notoSansSc(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ] else if (_isHost) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: room.seats.length >= room.maxSeats
+                        ? null
+                        : () {
+                            Sfx.instance.click();
+                            widget.client.addBot();
+                          },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFE8D5A3),
+                      side: const BorderSide(color: Color(0xFFC9A227)),
+                    ),
+                    child: const Text('添加机器人'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: room.seats.length >= 2
+                        ? () {
+                            Sfx.instance.deal();
+                            widget.client.startGame();
+                          }
+                        : null,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFC9A227),
+                      foregroundColor: const Color(0xFF1A1200),
+                    ),
+                    child: const Text('开始游戏'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _table(RoomState room) {
+    final max = room.maxSeats;
+    final your = room.yourSeat ?? 0;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Stack(
+          children: [
+            Center(
+              child: Container(
+                width: constraints.maxWidth * 0.86,
+                height: constraints.maxHeight * 0.55,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(constraints.maxWidth),
+                  gradient: const RadialGradient(
+                    colors: [Color(0xFF1F6B45), Color(0xFF0F3D28)],
+                  ),
+                  border: Border.all(color: const Color(0xFF8B6914), width: 6),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      '底池 ${room.pot}',
+                      style: GoogleFonts.libreBaskerville(
+                        color: const Color(0xFFFFE082),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        for (var i = 0; i < 5; i++) ...[
+                          if (i > 0) const SizedBox(width: 4),
+                          PlayingCardWidget(
+                            card: i < room.communityCards.length
+                                ? room.communityCards[i]
+                                : null,
+                            faceDown: i >= room.communityCards.length,
+                            width: 40,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            for (final s in room.seats)
+              Align(
+                alignment: seatAlignment(s.seat, your, max),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_bubbles[s.seat] != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        constraints: const BoxConstraints(maxWidth: 140),
+                        decoration: BoxDecoration(
+                          color: const Color(0xF0FFFDE7),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFFFC107)),
+                        ),
+                        child: Text(
+                          _bubbles[s.seat]!,
+                          style: GoogleFonts.notoSansSc(
+                            color: Colors.black87,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    if (room.currentSeat == s.seat &&
+                        room.actionDeadline != null &&
+                        s.seat != room.yourSeat)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: CountdownRing(
+                          progress: _countdownProgress,
+                          secondsLeft: _secondsLeft,
+                          size: 32,
+                        ),
+                      ),
+                    _seatChip(s, room),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _seatChip(SeatModel s, RoomState room) {
+    final active = room.currentSeat == s.seat;
+    final isYou = s.seat == room.yourSeat;
+    final cards = s.holeCards;
+    return GestureDetector(
+      onLongPress: _isHost && s.isBot && room.isWaiting
+          ? () => widget.client.removeBot(s.seat)
+          : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 250),
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: s.folded ? const Color(0x99222222) : const Color(0xE6182A20),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: active
+                ? const Color(0xFFFFD54F)
+                : isYou
+                    ? const Color(0xFFC9A227)
+                    : const Color(0x55445544),
+            width: active ? 2.4 : 1.1,
+          ),
+          boxShadow: active
+              ? const [
+                  BoxShadow(
+                    color: Color(0x66FFD54F),
+                    blurRadius: 12,
+                    spreadRadius: 1,
+                  )
+                ]
+              : null,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PlayerAvatar(
+                  avatarId: s.avatarId,
+                  avatarUrl: s.avatarUrl,
+                  localPath: isYou ? widget.client.localAvatarPath : null,
+                  size: 34,
+                  offline: !s.connected,
+                  onTap: () => _onAvatarTap(s),
+                ),
+                const SizedBox(width: 4),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        if (s.isDealer) _badge('D', const Color(0xFFC9A227)),
+                        if (s.isSmallBlind) _badge('SB', const Color(0xFF90CAF9)),
+                        if (s.isBigBlind) _badge('BB', const Color(0xFFEF9A9A)),
+                        Text(
+                          s.isBot ? '${s.name}(AI)' : s.name,
+                          style: GoogleFonts.notoSansSc(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '${s.chips}${!s.connected ? ' ·断线' : ''}${room.awaitingReady && room.isSeatReady(s.seat) ? ' ·已准备' : ''}',
+                      style: GoogleFonts.notoSansSc(
+                        color: room.awaitingReady && room.isSeatReady(s.seat)
+                            ? const Color(0xFF81C784)
+                            : const Color(0xFFB8C9B0),
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            if (s.bet > 0)
+              Text('下注 ${s.bet}',
+                  style: GoogleFonts.notoSansSc(
+                      color: const Color(0xFFFFE082), fontSize: 10)),
+            if (s.lastAction != null)
+              Text(_actionLabel(s.lastAction!),
+                  style: GoogleFonts.notoSansSc(
+                      color: const Color(0xFF9E9E9E), fontSize: 9)),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PlayingCardWidget(
+                  card: cards != null && cards.isNotEmpty ? cards[0] : null,
+                  faceDown: cards == null || cards.isEmpty,
+                  width: 30,
+                ),
+                const SizedBox(width: 3),
+                PlayingCardWidget(
+                  card: cards != null && cards.length > 1 ? cards[1] : null,
+                  faceDown: cards == null || cards.length < 2,
+                  width: 30,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _badge(String text, Color color) {
+    return Container(
+      margin: const EdgeInsets.only(right: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+      decoration:
+          BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
+      child: Text(text,
+          style: const TextStyle(
+              color: Colors.black87, fontSize: 8, fontWeight: FontWeight.w700)),
+    );
+  }
+
+  String _actionLabel(String a) {
+    switch (a) {
+      case 'fold':
+        return '弃牌';
+      case 'check':
+        return '过牌';
+      case 'call':
+        return '跟注';
+      case 'raise':
+        return '加注';
+      case 'all_in':
+        return '全下';
+      case 'blind':
+        return '盲注';
+      default:
+        return a;
+    }
+  }
+
+  Widget _rankPanel(RoomState room) {
+    final list = List<RankingEntry>.from(
+      room.ranking.isNotEmpty
+          ? room.ranking
+          : room.seats.map(
+              (s) => RankingEntry(
+                seat: s.seat,
+                name: s.name,
+                avatarId: s.avatarId,
+                chips: s.chips,
+                isBot: s.isBot,
+                connected: s.connected,
+              ),
+            ),
+    );
+    list.sort((a, b) => b.chips.compareTo(a.chips));
+
+    return Positioned(
+      top: 56,
+      right: 12,
+      child: Material(
+        color: const Color(0xF0122018),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: 220,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0x55C9A227)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('本房间积分榜',
+                  style: GoogleFonts.notoSansSc(
+                      color: const Color(0xFFC9A227),
+                      fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              for (var i = 0; i < list.length; i++)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 22,
+                        child: Text('${i + 1}',
+                            style: GoogleFonts.notoSansSc(
+                                color: const Color(0xFFE8D5A3))),
+                      ),
+                      PlayerAvatar(
+                          avatarId: list[i].avatarId,
+                          size: 26,
+                          offline: !list[i].connected),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          list[i].name,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.notoSansSc(
+                              color: Colors.white, fontSize: 13),
+                        ),
+                      ),
+                      Text('${list[i].chips}',
+                          style: GoogleFonts.notoSansSc(
+                              color: const Color(0xFFFFE082),
+                              fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _chatBox() {
+    final msgs = widget.client.liveChat;
+    return Container(
+      height: 180,
+      decoration: const BoxDecoration(
+        color: Color(0xF0102018),
+        border: Border(top: BorderSide(color: Color(0x55C9A227))),
+      ),
+      child: Column(
+        children: [
+          Expanded(
+            child: ListView.builder(
+              controller: _chatScroll,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              itemCount: msgs.length,
+              itemBuilder: (_, i) {
+                final m = msgs[i];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    '${m.name}: ${m.text}',
+                    style: GoogleFonts.notoSansSc(
+                        color: const Color(0xFFE0E0E0), fontSize: 13),
+                  ),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _chatCtrl,
+                    style: const TextStyle(color: Colors.white),
+                    maxLength: 60,
+                    decoration: InputDecoration(
+                      hintText: '说点什么…',
+                      hintStyle: const TextStyle(color: Color(0x66FFFFFF)),
+                      counterText: '',
+                      filled: true,
+                      fillColor: const Color(0x33000000),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => _sendChat(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: _sendChat,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFC9A227),
+                    foregroundColor: Colors.black,
+                  ),
+                  child: const Text('发送'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _sendChat() {
+    final t = _chatCtrl.text.trim();
+    if (t.isEmpty) return;
+    Sfx.instance.click();
+    widget.client.chat(t);
+    _chatCtrl.clear();
+  }
+}

@@ -1,0 +1,9 @@
+services:
+  pok-server:
+    build: ./server
+    container_name: pok-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
