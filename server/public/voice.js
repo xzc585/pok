@@ -486,19 +486,18 @@ const Voice = (() => {
     speak(text, true, { profile: p, voice: p && p.voice, locale: meta && meta.locale });
   }
 
-  function speakAllIn(who) {
-    const text = who ? `${who}，ALL IN！` : 'ALL IN！';
-    speak(text, true, { rate: 1.05, pitch: 1.35 });
+  function speakAllIn() {
+    speak('ALL IN！', true, { rate: 1.05, pitch: 1.35 });
   }
 
-  function action(a, name) {
-    const who = name || '';
+  function action(a) {
+    // 常规行动不播昵称；互动道具才带名字
     switch (a) {
-      case 'fold': speak(who ? `${who}，弃牌` : '弃牌'); break;
-      case 'check': speak(who ? `${who}，过牌` : '过牌'); break;
-      case 'call': speak(who ? `${who}，跟注` : '跟注'); break;
-      case 'raise': speak(who ? `${who}，加注` : '加注'); break;
-      case 'all_in': speakAllIn(who); break;
+      case 'fold': speak('弃牌'); break;
+      case 'check': speak('过牌'); break;
+      case 'call': speak('跟注'); break;
+      case 'raise': speak('加注'); break;
+      case 'all_in': speakAllIn(); break;
       default: break;
     }
   }
@@ -570,8 +569,11 @@ const Voice = (() => {
     speak,
     action,
     yourTurn: () => speak('轮到你了', true),
-    win: (name) => speak(`${name}，获胜`, true),
-    prop: (from, label) => speak(`${from} 丢出${label}`, true),
+    win: () => speak('获胜', true),
+    prop: (from, label, to) => {
+      const text = to ? `${from}向${to}丢了${label}` : `${from} 丢出${label}`;
+      speak(text, true);
+    },
     startGame: () => speak('游戏开始', true),
     pleaseReady: () => speak('请准备', true),
   };

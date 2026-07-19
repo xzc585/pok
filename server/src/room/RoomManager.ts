@@ -537,18 +537,20 @@ export class RoomManager {
     }
 
     // 同名已有座位 → 自动走重连（在线则弹顶号确认）
+    // 例外：局中主动离席的幽灵席不算可重连座位，同名应走观战（本手结束后再 sit_down）
     const seated = room.engine.seats.find(
       (s) => !s.isBot && s.name === trimmed,
     );
-    if (seated) {
+    if (seated && !room.leftMidHand.has(seated.seat)) {
       this.reconnect(client, code, trimmed, avatarId, false);
       return;
     }
 
     const midHand =
       room.engine.phase !== 'waiting' && room.engine.phase !== 'hand_over';
-    // 会话表决中禁止直接入座拿满栈，只能观战
-    const wantSpectate = spectate || midHand || room.sessionEnded;
+    // 会话表决中禁止直接入座拿满栈，只能观战；离席幽灵同名也只能观战
+    const wantSpectate =
+      spectate || midHand || room.sessionEnded || (!!seated && room.leftMidHand.has(seated.seat));
 
     // 观战席同名占用
     for (const [sid, sp] of room.spectators) {
@@ -758,6 +760,11 @@ export class RoomManager {
         type: 'error',
         message: '未找到该昵称座位，请确认房间号与昵称一致',
       });
+      return;
+    }
+    // 主动离席幽灵：禁止「重连回座」，改为观战进房
+    if (room.leftMidHand.has(player.seat)) {
+      this.joinRoom(client, code, trimmed, avatarId, true);
       return;
     }
     const seat = player.seat;

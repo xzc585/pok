@@ -149,7 +149,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
       Sfx.instance.prop(p.prop);
       // 稍晚再播 TTS，避免与道具音效抢播放器/被截断
       Future<void>.delayed(const Duration(milliseconds: 480), () {
-        Voice.instance.prop(p.fromName, p.label);
+        Voice.instance.prop(p.fromName, p.label, to: p.toName);
       });
       setState(() => _flying = p);
     }

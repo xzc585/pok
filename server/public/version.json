@@ -1,8 +1,8 @@
 {
-  "versionCode": 15,
-  "versionName": "1.4.7",
-  "apkUrl": "http://81.69.249.166:8080/app/pok-release.apk",
-  "force": false,
-  "sizeBytes": 142811190,
-  "notes": "修复开麦闭麦丢尾片；局中补筹不再清弃牌/全下；离席与会话表决稳定性"
+    "force":  false,
+    "versionName":  "1.4.8",
+    "versionCode":  16,
+    "sizeBytes":  142811190,
+    "notes":  "语音播报：跟注/弃牌等不再带昵称；道具互动仍播「xx向xx丢了番茄」",
+    "apkUrl":  "http://81.69.249.166:8080/app/pok-release.apk"
 }

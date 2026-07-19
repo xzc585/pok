@@ -441,32 +441,36 @@ class Voice {
   }
 
   Future<void> action(String? a, {String? name}) async {
-    final who = (name == null || name.isEmpty) ? '' : '$name';
+    // 常规行动不播昵称（过长）；互动道具才带名字
     switch (a) {
       case 'fold':
-        return speak(who.isEmpty ? '弃牌' : '$who，弃牌');
+        return speak('弃牌');
       case 'check':
-        return speak(who.isEmpty ? '过牌' : '$who，过牌');
+        return speak('过牌');
       case 'call':
-        return speak(who.isEmpty ? '跟注' : '$who，跟注');
+        return speak('跟注');
       case 'raise':
-        return speak(who.isEmpty ? '加注' : '$who，加注');
+        return speak('加注');
       case 'all_in':
-        return speakAllIn(who);
+        return speakAllIn();
       default:
         return;
     }
   }
 
-  Future<void> speakAllIn(String who) async {
-    final text = who.isEmpty ? 'ALL IN！' : '$who，ALL IN！';
-    return speak(text, force: true);
+  Future<void> speakAllIn([String who = '']) async {
+    return speak('ALL IN！', force: true);
   }
 
   Future<void> yourTurn() => speak('轮到你了', force: true);
   Future<void> pleaseReady() => speak('请准备', force: true);
-  Future<void> win(String name) => speak('$name，获胜', force: true);
-  Future<void> prop(String from, String propLabel) =>
-      speak('$from 丢出$propLabel', force: true);
+  Future<void> win([String name = '']) => speak('获胜', force: true);
+  Future<void> prop(String from, String propLabel, {String? to}) {
+    final target = (to == null || to.isEmpty) ? '' : to;
+    final text = target.isEmpty
+        ? '$from 丢出$propLabel'
+        : '$from向$target丢了$propLabel';
+    return speak(text, force: true);
+  }
   Future<void> startGame() => speak('游戏开始', force: true);
 }

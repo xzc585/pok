@@ -13,14 +13,37 @@
     { id: 'beer', emoji: '🍺', label: '🍺 干杯', color: '#FFCA28' },
     { id: 'brick', emoji: '🧱', label: '🧱 板砖', color: '#8D6E63' },
   ];
-  const SEAT_LAYOUT = [
-    { left: 50, top: 78 },
-    { left: 12, top: 62 },
-    { left: 12, top: 28 },
-    { left: 50, top: 10 },
-    { left: 88, top: 28 },
-    { left: 88, top: 62 },
+  /** 竖屏：座位略向内收，避免顶部玩家被椭圆裁切 */
+  const SEAT_LAYOUT_PORTRAIT = [
+    { left: 50, top: 80 },
+    { left: 13, top: 62 },
+    { left: 13, top: 30 },
+    { left: 50, top: 16 },
+    { left: 87, top: 30 },
+    { left: 87, top: 62 },
   ];
+  /** 横屏：左右拉开，上下留边 */
+  const SEAT_LAYOUT_LANDSCAPE = [
+    { left: 50, top: 84 },
+    { left: 10, top: 58 },
+    { left: 16, top: 24 },
+    { left: 50, top: 12 },
+    { left: 84, top: 24 },
+    { left: 90, top: 58 },
+  ];
+
+  function isLandscape() {
+    try {
+      return window.matchMedia('(orientation: landscape)').matches
+        || window.innerWidth > window.innerHeight;
+    } catch (_) {
+      return window.innerWidth > window.innerHeight;
+    }
+  }
+
+  function seatLayout() {
+    return isLandscape() ? SEAT_LAYOUT_LANDSCAPE : SEAT_LAYOUT_PORTRAIT;
+  }
 
   function resolveHost() {
     if (location.protocol.startsWith('http') && location.hostname && location.hostname !== 'localhost') {
@@ -72,7 +95,24 @@
     const n = maxSeats || 6;
     const pivot = yourSeat != null ? yourSeat : 0;
     const idx = ((realSeat - pivot) % n + n) % n;
-    return SEAT_LAYOUT[idx] || SEAT_LAYOUT[0];
+    const layout = seatLayout();
+    return layout[idx] || layout[0];
+  }
+
+  function unlockOrientation() {
+    try {
+      const o = screen.orientation || screen.mozOrientation || screen.msOrientation;
+      if (o && typeof o.unlock === 'function') o.unlock();
+    } catch (_) {}
+    try {
+      if (typeof screen.unlockOrientation === 'function') screen.unlockOrientation();
+      if (typeof screen.mozUnlockOrientation === 'function') screen.mozUnlockOrientation();
+    } catch (_) {}
+  }
+
+  function syncOrientationClass() {
+    document.body.classList.toggle('landscape', isLandscape());
+    document.body.classList.toggle('portrait', !isLandscape());
   }
 
   function ringHtml(sec, progress, cls) {
@@ -84,6 +124,21 @@
   function $(id) { return document.getElementById(id); }
   function show(el) { el && el.classList.remove('hidden'); }
   function hide(el) { el && el.classList.add('hidden'); }
+
+  /** 同步加注金额展示（对齐 App：加注至 N + 按钮金额 + 最小/最大） */
+  function syncRaiseAmountUi(legal) {
+    const amount = Math.round(Number(state.raiseTo) || 0);
+    const label = $('raiseLabel');
+    if (label) label.textContent = `加注至 ${amount}`;
+    const minEl = $('raiseMinLabel');
+    const maxEl = $('raiseMaxLabel');
+    if (legal) {
+      if (minEl) minEl.textContent = `最小 ${Math.round(Number(legal.minRaise) || 0)}`;
+      if (maxEl) maxEl.textContent = `最大 ${Math.round(Number(legal.maxRaise) || 0)}`;
+    }
+    const btn = $('actBtns') && $('actBtns').querySelector('[data-act="raise"]');
+    if (btn) btn.textContent = `加注 ${amount}`;
+  }
 
   let toastTimer = null;
   function toast(msg) {
@@ -308,7 +363,6 @@
           state.wasMyTurn = myTurn;
 
           window.VoiceChat?.syncSpeaking?.(state.room.seats);
-          updateMicStatusBar();
           if (state.expectingTable) {
             state.expectingTable = false;
             sfx()?.join();
@@ -334,7 +388,11 @@
         break;
       case 'prop':
         sfx()?.prop(data.prop);
-        voice()?.prop(data.fromName || '', PROP_LABEL[data.prop] || data.prop);
+        voice()?.prop(
+          data.fromName || '',
+          PROP_LABEL[data.prop] || data.prop,
+          data.toName || '',
+        );
         queueProp(data);
         break;
       case 'mic':
@@ -344,7 +402,6 @@
           if (seat) seat.micOn = !!data.on;
         }
         updateMicButton();
-        updateMicStatusBar();
         if (!$('table').classList.contains('hidden')) renderSeatsOnly();
         break;
       case 'voice_chunk':
@@ -413,6 +470,8 @@
   function setImmersive(on) {
     document.body.classList.toggle('immersive', !!on);
     try { localStorage.setItem('pok_immersive', on ? '1' : '0'); } catch (_) {}
+    syncOrientationClass();
+    if (on) unlockOrientation();
     updateFsButtons();
   }
 
@@ -445,17 +504,26 @@
     } else {
       try {
         const el = document.documentElement;
-        if (el.requestFullscreen) await el.requestFullscreen();
-        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+        const req = el.requestFullscreen
+          || el.webkitRequestFullscreen
+          || el.webkitRequestFullScreen;
+        if (req) {
+          // 允许横竖屏自由旋转（部分安卓浏览器）
+          const p = req.call(el, { navigationUI: 'hide' });
+          if (p && typeof p.then === 'function') await p;
+        }
       } catch (_) {
         // iOS Safari 往往不支持，改用沉浸布局
       }
+      unlockOrientation();
       setImmersive(true);
       if (isIos() && !isStandalone() && !localStorage.getItem('pok_ios_guide_shown')) {
         show($('iosGuide'));
         localStorage.setItem('pok_ios_guide_shown', '1');
       } else if (!isFs()) {
-        toast(isIos() ? '已沉浸（可「添加到主屏幕」真全屏）' : '已沉浸');
+        toast(isIos() ? '已沉浸（可「添加到主屏幕」真全屏）·可横竖屏' : '已全屏/沉浸·可横竖旋转');
+      } else {
+        toast('已全屏·可横竖旋转');
       }
     }
     updateFsButtons();
@@ -466,10 +534,12 @@
     hide($('table'));
     hideChatPop();
     hide($('rankPanel'));
+    closeRebuyModal();
     state.showChat = false;
     state.showRank = false;
     window.VoiceChat?.stop();
     updateMicButton();
+    updateRebuyButton();
   }
 
   function hideChatPop() {
@@ -528,6 +598,7 @@
     }
     renderTable();
     updateFsButtons();
+    updateRebuyButton();
   }
 
   function calcCountdown() {
@@ -590,6 +661,12 @@
     };
   }
 
+  function roomActionLabel(r) {
+    const midHand = r.phase !== 'waiting' && r.phase !== 'hand_over';
+    if (midHand || r.joinable === false) return '观战';
+    return '加入';
+  }
+
   function renderRoomList() {
     const el = $('roomList');
     if (!state.roomList.length) {
@@ -597,9 +674,10 @@
       return;
     }
     el.innerHTML = state.roomList.map((r) => `
-      <div class="room-item" data-code="${r.roomCode}">
+      <div class="room-item" data-code="${r.roomCode}" title="点按进入">
         <div class="code">${r.roomCode}</div>
-        <div class="muted">${r.hostName || ''} · ${r.playerCount}/${r.maxSeats} · ${phaseLabel(r.phase)}</div>
+        <div class="muted">${escapeHtml(r.hostName || '')} · ${r.playerCount}/${r.maxSeats} · ${phaseLabel(r.phase)}</div>
+        <div class="room-act">${roomActionLabel(r)}</div>
       </div>
     `).join('');
   }
@@ -615,7 +693,7 @@
     let html = '';
     for (let i = 0; i < maxSeats; i++) {
       const real = (pivot + i) % maxSeats;
-      const pos = SEAT_LAYOUT[i];
+      const pos = seatLayout()[i] || seatLayout()[0];
       const s = bySeat[real];
       if (!s) {
         html += `<div class="seat empty" style="left:${pos.left}%;top:${pos.top}%;"><div class="empty-seat">空座</div></div>`;
@@ -651,7 +729,7 @@
             </div>
             ${micDot}
           </div>
-          <div class="name">${escapeHtml(s.name)}</div>
+          <div class="name">${escapeHtml(displayName(s))}</div>
           <div class="chips">${s.chips}</div>
           ${!s.isBot ? `<div class="mic-tag ${micOn ? 'on' : ''}">${micOn ? '开麦' : '闭麦'}</div>` : ''}
           ${rmBot}
@@ -663,7 +741,6 @@
       </div>`;
     }
     $('seats').innerHTML = html;
-    updateMicStatusBar();
   }
 
   function escapeHtml(s) {
@@ -672,6 +749,14 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  /** 机器人展示名：只加一次（AI），避免旧数据重复 */
+  function displayName(s) {
+    const n = String((s && s.name) || '');
+    if (!s || !s.isBot) return n;
+    if (/（AI）$|\(AI\)$/i.test(n)) return n;
+    return `${n}（AI）`;
   }
 
   function renderTable() {
@@ -694,7 +779,6 @@
         $('btnAddBot').classList.add('hidden');
         $('btnStart').classList.add('hidden');
         $('btnReady').classList.add('hidden');
-        $('btnBroke').classList.add('hidden');
         const canSit = room.isWaiting && room.seats.length < (room.settings.maxSeats || 6);
         $('btnSitDown').classList.toggle('hidden', false);
         $('btnSitDown').disabled = !canSit;
@@ -706,13 +790,12 @@
         $('btnReady').classList.toggle('hidden', !room.awaitingReady);
         $('btnReady').disabled = !!room.youReady;
         $('btnReady').textContent = room.youReady ? '已准备' : '准备';
-        const me = room.seats.find((s) => s.seat === room.yourSeat);
-        $('btnBroke').classList.toggle('hidden', !(me && me.chips === 0));
         $('btnSitDown').classList.add('hidden');
       }
     } else {
       hide($('hostBar'));
     }
+    updateRebuyButton();
 
     const legal = room.legalActions;
     if (legal) {
@@ -728,13 +811,16 @@
           state.raiseTo = legal.minRaise;
         }
         sl.value = state.raiseTo;
-        $('raiseLabel').textContent = `加注至 ${state.raiseTo}`;
+        syncRaiseAmountUi(legal);
       }
       const btns = [];
       if (legal.fold) btns.push('<button class="btn danger" data-act="fold">弃牌</button>');
       if (legal.check) btns.push('<button class="btn ok" data-act="check">过牌</button>');
       if (legal.call) btns.push(`<button class="btn ok" data-act="call">跟注 ${legal.callAmount}</button>`);
-      if (legal.raise) btns.push('<button class="btn gold" data-act="raise">加注</button>');
+      if (legal.raise) {
+        const amt = Math.round(Number(state.raiseTo) || legal.minRaise || 0);
+        btns.push(`<button class="btn gold" data-act="raise">加注 ${amt}</button>`);
+      }
       if (legal.allIn) btns.push(`<button class="btn danger" data-act="all_in">ALL IN ${legal.maxRaise}</button>`);
       $('actBtns').innerHTML = btns.join('');
     } else {
@@ -772,11 +858,12 @@
       const color = AVATAR_COLORS[(r.avatarId || 0) % 12];
       const net = r.net != null ? r.net : r.chips;
       const netCls = net >= 0 ? 'ok' : 'bad';
-      const tag = r.seated === false ? '·离' : (r.isBot ? '·AI' : '');
+      const tag = r.seated === false ? '·离' : '';
+      const nm = displayName(r);
       return `<div class="rank-item">
         <span class="rank-no">${i + 1}</span>
         <span class="rank-av" style="background:${color}">${(r.avatarId || 0) + 1}</span>
-        <span class="rank-name">${escapeHtml(r.name)}${tag}</span>
+        <span class="rank-name">${escapeHtml(nm)}${tag}</span>
         <span class="rank-chips ${netCls}">${net >= 0 ? '+' : ''}${net}</span>
       </div>`;
     }).join('') || '<div class="muted small">暂无</div>';
@@ -895,27 +982,35 @@
     btn.title = on ? '开麦中（点按闭麦）' : '闭麦（点按开麦）';
   }
 
-  function updateMicStatusBar() {
-    const el = $('micStatus');
+  /** 顶栏补筹按钮：只改 disabled，不增删 DOM，避免顶栏错位 */
+  function updateRebuyButton() {
+    const btn = $('btnRebuy');
+    if (!btn) return;
     const room = state.room;
-    if (!el || !room) return;
-    const humans = (room.seats || []).filter((s) => !s.isBot);
-    if (!humans.length) {
-      el.textContent = '';
-      el.classList.add('hidden');
+    const seated = !!(room && room.yourSeat != null && !room.isSpectator);
+    btn.disabled = !seated;
+    btn.title = seated ? '补筹 +100' : '入座后可补筹';
+  }
+
+  function myChips() {
+    const room = state.room;
+    if (!room || room.yourSeat == null) return null;
+    const me = room.seats.find((s) => s.seat === room.yourSeat);
+    return me ? me.chips : null;
+  }
+
+  function openRebuyModal() {
+    if (!$('btnRebuy') || $('btnRebuy').disabled) {
+      toast('入座后才能补筹');
       return;
     }
-    const speaking = new Set(window.VoiceChat?.speakingSeats?.() || []);
-    const on = [];
-    const off = [];
-    humans.forEach((s) => {
-      const isOn = s.micOn || speaking.has(s.seat)
-        || (s.seat === room.yourSeat && window.VoiceChat?.isOn?.());
-      if (isOn) on.push(s.name);
-      else off.push(s.name);
-    });
-    el.textContent = `开麦：${on.length ? on.join('、') : '无'}　闭麦：${off.length ? off.join('、') : '无'}`;
-    el.classList.remove('hidden');
+    const chips = myChips();
+    $('rebuyHint').textContent = chips == null ? '当前筹码 —' : `当前筹码 ${chips}`;
+    show($('rebuyModal'));
+  }
+
+  function closeRebuyModal() {
+    hide($('rebuyModal'));
   }
 
   function openBotPicker() {
@@ -960,9 +1055,9 @@
       sfx()?.click();
       voice()?.unlock?.();
       voice()?.preview();
-      if (!window.speechSynthesis) {
-        toast('当前浏览器不支持语音播报，请用 Safari / Chrome 打开');
-      }
+      const hint = voice()?.supportHint?.()
+        || '点按试听；小米/华为/QQ 浏览器会自动用网络语音';
+      setTimeout(() => toast(hint), 80);
     };
     $('propGrid').innerHTML = PROP_OPTIONS.map((p) =>
       `<div class="prop-item" data-id="${p.id}"><span class="pe">${p.emoji}</span>${PROP_LABEL[p.id]}</div>`
@@ -985,21 +1080,8 @@
       const name = $('nick').value.trim();
       const roomCode = $('roomCode').value.trim();
       if (!name || !roomCode) return toast('请填写昵称和房间号');
+      // 服务端自动：同名重连/顶号、牌局中观战、空位入座
       enter(() => send({ type: 'join_room', roomCode, name, avatarId: state.avatarId }));
-    };
-    $('btnSpectate').onclick = () => {
-      const name = $('nick').value.trim();
-      const roomCode = $('roomCode').value.trim();
-      if (!name || !roomCode) return toast('请填写昵称和房间号');
-      enter(() => send({
-        type: 'spectate_room', roomCode, name, avatarId: state.avatarId,
-      }));
-    };
-    $('btnLobbyReconnect').onclick = () => {
-      const name = $('nick').value.trim();
-      const roomCode = $('roomCode').value.trim();
-      if (!name || !roomCode) return toast('请填写昵称和房间号');
-      enter(() => send({ type: 'reconnect', roomCode, name, avatarId: state.avatarId, force: false }));
     };
     $('btnRefresh').onclick = async () => {
       try {
@@ -1009,44 +1091,15 @@
     };
     $('roomList').onclick = (e) => {
       const item = e.target.closest('.room-item');
-      if (item) $('roomCode').value = item.dataset.code || '';
-    };
-
-    async function manualReconnect() {
+      if (!item) return;
+      const roomCode = item.dataset.code || '';
+      const name = $('nick').value.trim();
+      if (!roomCode) return;
+      $('roomCode').value = roomCode;
+      if (!name) return toast('请先填写昵称');
       sfx()?.click();
-      const name = ($('nick').value.trim() || localStorage.getItem('pok_nickname') || '').trim();
-      const code = (state.room?.roomCode
-        || $('roomCode').value.trim()
-        || localStorage.getItem('pok_lastRoom') || '').trim();
-      if (!name || !code) {
-        toast('缺少昵称或房间号，请回大厅填写后重连');
-        return;
-      }
-      try {
-        toast('正在重连…');
-        intentionalClose = true;
-        if (state.ws) {
-          try { state.ws.close(); } catch (_) {}
-          state.ws = null;
-          setConnected(false);
-        }
-        intentionalClose = false;
-        state.ignoreRoomState = false;
-        await connect();
-        send({
-          type: 'reconnect',
-          roomCode: code,
-          name,
-          avatarId: state.avatarId,
-          force: false,
-        });
-      } catch (e) {
-        toast(e.message || '重连失败');
-        scheduleReconnect('manual-fail');
-      }
-    }
-
-    $('btnTableReconnect').onclick = () => manualReconnect();
+      enter(() => send({ type: 'join_room', roomCode, name, avatarId: state.avatarId }));
+    };
     $('btnFs').onclick = () => toggleFullscreen();
     $('btnLobbyFs').onclick = () => toggleFullscreen();
     $('btnIosImmerse').onclick = () => {
@@ -1090,7 +1143,6 @@
           if (me) me.micOn = !!on;
         }
         updateMicButton();
-        updateMicStatusBar();
         if (!$('table').classList.contains('hidden')) renderSeatsOnly();
         toast(on ? '已开麦，对面能听到你' : '已闭麦');
       } catch (err) {
@@ -1100,11 +1152,34 @@
     };
     $('btnStart').onclick = () => { sfx()?.click(); send({ type: 'start_game' }); };
     $('btnReady').onclick = () => { sfx()?.click(); send({ type: 'ready' }); };
-    $('btnBroke').onclick = () => { sfx()?.click(); send({ type: 'broke_bonus' }); };
+    let rebuyLock = false;
+    $('btnRebuy').onclick = () => {
+      sfx()?.click();
+      openRebuyModal();
+    };
+    $('btnRebuyClose').onclick = () => { sfx()?.click(); closeRebuyModal(); };
+    $('rebuyModal').onclick = (e) => {
+      if (e.target === $('rebuyModal')) closeRebuyModal();
+    };
+    $('btnRebuyConfirm').onclick = () => {
+      if (rebuyLock || $('btnRebuy').disabled) return;
+      sfx()?.click();
+      rebuyLock = true;
+      const btn = $('btnRebuyConfirm');
+      btn.disabled = true;
+      send({ type: 'broke_bonus' });
+      toast('已申请补筹 +100');
+      closeRebuyModal();
+      // 不整桌重绘，等 room_state；短暂锁避免连点卡顿
+      setTimeout(() => {
+        rebuyLock = false;
+        btn.disabled = false;
+      }, 900);
+    };
 
     $('raiseSlider').oninput = (e) => {
       state.raiseTo = Number(e.target.value);
-      $('raiseLabel').textContent = `加注至 ${state.raiseTo}`;
+      syncRaiseAmountUi(state.room?.legalActions);
     };
     $('raiseBox').onclick = (e) => {
       const t = e.target.closest('[data-raise]');
@@ -1117,7 +1192,7 @@
       if (t.dataset.raise === 'max') v = legal.maxRaise;
       state.raiseTo = Math.max(legal.minRaise, Math.min(legal.maxRaise, v));
       $('raiseSlider').value = state.raiseTo;
-      $('raiseLabel').textContent = `加注至 ${state.raiseTo}`;
+      syncRaiseAmountUi(legal);
     };
     $('actBtns').onclick = (e) => {
       const btn = e.target.closest('[data-act]');
@@ -1234,12 +1309,32 @@
 
   bind();
   try { sfx()?.preload(); } catch (_) {}
+  syncOrientationClass();
 
-  // 离线时高亮重连按钮
-  setInterval(() => {
-    const btn = $('btnTableReconnect');
-    if (btn) btn.classList.toggle('offline-pulse', !state.connected);
-  }, 500);
+  // 横竖屏切换：解锁方向 + 重排座位
+  let orientTimer = null;
+  function onOrientChange() {
+    unlockOrientation();
+    syncOrientationClass();
+    clearTimeout(orientTimer);
+    orientTimer = setTimeout(() => {
+      if (!$('table').classList.contains('hidden') && state.room) {
+        renderTable();
+      }
+    }, 120);
+  }
+  window.addEventListener('orientationchange', onOrientChange);
+  window.addEventListener('resize', onOrientChange);
+  document.addEventListener('fullscreenchange', () => {
+    unlockOrientation();
+    syncOrientationClass();
+    updateFsButtons();
+  });
+  document.addEventListener('webkitfullscreenchange', () => {
+    unlockOrientation();
+    syncOrientationClass();
+    updateFsButtons();
+  });
 
   // 恢复沉浸偏好；独立主屏幕打开默认沉浸
   if (localStorage.getItem('pok_immersive') === '1' || isStandalone()) {
@@ -1249,11 +1344,7 @@
 
   // iOS 需用户手势后解锁音频 + 语音
   document.addEventListener('touchstart', function unlock() {
-    try {
-      const a = new Audio('./sounds/click.wav');
-      a.volume = 0.01;
-      a.play().catch(() => {});
-    } catch (_) {}
+    try { window.Sfx?.unlock?.(); } catch (_) {}
     try {
       if (window.speechSynthesis) {
         const u = new SpeechSynthesisUtterance('');
