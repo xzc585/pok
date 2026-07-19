@@ -92,6 +92,11 @@ interface Room {
   sessionVoteTimer: NodeJS.Timeout | null;
   /** 昵称 → 本会话补筹次数（初始买入不计；新局清零） */
   rebuyCountByName: Map<string, number>;
+  /**
+   * 局中主动离席、已兑现筹码的座位（幽灵席）。
+   * 不计入 hasBrokeHuman，本手结束后清除。
+   */
+  leftMidHand: Set<number>;
 }
 
 const ACTION_TIMEOUT_MS = 30_000;
@@ -291,7 +296,12 @@ export class RoomManager {
 
     const amount = 100;
     p.chips += amount;
-    if (p.chips > 0) {
+    // 随时可补筹，但局中绝不能清 folded/allIn（否则弃牌/全下玩家会非法重回本手）
+    const betweenHands =
+      room.sessionEnded ||
+      room.engine.phase === 'waiting' ||
+      room.engine.phase === 'hand_over';
+    if (betweenHands && p.chips > 0) {
       p.folded = false;
       p.allIn = false;
     }
@@ -380,6 +390,7 @@ export class RoomManager {
       sessionVoteMismatch: false,
       sessionVoteTimer: null,
       rebuyCountByName: new Map(),
+      leftMidHand: new Set(),
     };
     this.rooms.set(code, room);
     this.recordBuyIn(room, trimmed, avatarId, startingChips, false);
@@ -536,7 +547,8 @@ export class RoomManager {
 
     const midHand =
       room.engine.phase !== 'waiting' && room.engine.phase !== 'hand_over';
-    const wantSpectate = spectate || midHand;
+    // 会话表决中禁止直接入座拿满栈，只能观战
+    const wantSpectate = spectate || midHand || room.sessionEnded;
 
     // 观战席同名占用
     for (const [sid, sp] of room.spectators) {
@@ -633,6 +645,9 @@ export class RoomManager {
     client.avatarId = av;
     client.roomCode = code;
     client.spectating = false;
+    if (!room.engine.seats.some((s) => !s.isBot && s.id === room.hostId)) {
+      room.hostId = client.id;
+    }
 
     this.send(client, {
       type: 'joined',
@@ -651,6 +666,13 @@ export class RoomManager {
     }
     const room = this.rooms.get(client.roomCode);
     if (!room) return;
+    if (room.sessionEnded) {
+      this.send(client, {
+        type: 'error',
+        message: '会话表决中，请等结束后再入座',
+      });
+      return;
+    }
     if (room.engine.phase !== 'waiting' && room.engine.phase !== 'hand_over') {
       this.send(client, {
         type: 'error',
@@ -702,6 +724,10 @@ export class RoomManager {
     client.spectating = false;
     client.name = name;
     client.avatarId = av;
+    // 无在座真人房主时（如仅剩机器人+观战），入座者接管房主
+    if (!room.engine.seats.some((s) => !s.isBot && s.id === room.hostId)) {
+      room.hostId = client.id;
+    }
     this.broadcastAll(room);
     this.refreshEmptyOnlineWatch(room);
   }
@@ -853,12 +879,23 @@ export class RoomManager {
     if (!p) return;
 
     if (voluntary) {
-      this.removeSeat(room, seat, true);
+      const midHand =
+        room.engine.phase !== 'waiting' && room.engine.phase !== 'hand_over';
+      if (midHand) {
+        this.voluntaryLeaveMidHand(room, seat, p);
+      } else {
+        this.removeSeat(room, seat, true);
+      }
       return;
     }
 
     // Disconnect: keep seat for reconnect
     p.connected = false;
+    // 表决中断线且未投票 → 立即默认「继续」，避免卡死
+    if (room.sessionEnded && !room.sessionVotes.has(seat)) {
+      room.sessionVotes.set(seat, 'continue');
+      this.resolveSessionVotes(room);
+    }
     if (
       room.engine.phase !== 'waiting' &&
       room.engine.phase !== 'hand_over' &&
@@ -866,9 +903,15 @@ export class RoomManager {
       !p.folded
     ) {
       const legal = room.engine.getLegalActions(seat);
-      if (legal?.check) room.engine.applyAction(seat, 'check');
-      else room.engine.applyAction(seat, 'fold');
-      this.afterAction(room);
+      let acted = false;
+      if (legal?.check) {
+        acted = room.engine.applyAction(seat, 'check').ok;
+      } else if (legal) {
+        acted = room.engine.applyAction(seat, 'fold').ok;
+      }
+      // legal 为空时勿盲调 afterAction，避免异常推进牌局
+      if (acted) this.afterAction(room);
+      else this.broadcastAll(room);
     } else {
       this.broadcastAll(room);
     }
@@ -889,19 +932,129 @@ export class RoomManager {
     this.refreshEmptyOnlineWatch(room);
   }
 
+  /**
+   * 局中主动离席：弃牌并 afterAction；兑现剩余筹码；幽灵席不触发「玩破产」会话结束。
+   */
+  private voluntaryLeaveMidHand(
+    room: Room,
+    seat: number,
+    p: SeatPlayer,
+  ): void {
+    let needAfter = false;
+    if (!p.folded && !p.allIn) {
+      if (room.engine.currentSeat === seat) {
+        room.engine.applyAction(seat, 'fold');
+        needAfter = true;
+      } else if (
+        room.engine.phase !== 'waiting' &&
+        room.engine.phase !== 'hand_over' &&
+        room.engine.phase !== 'showdown'
+      ) {
+        // 非行动位也要弃牌，并让引擎推进（只剩一人时立即亮牌/结算）
+        const prev = room.engine.currentSeat;
+        room.engine.currentSeat = seat;
+        const r = room.engine.applyAction(seat, 'fold');
+        if (!r.ok) {
+          room.engine.currentSeat = prev;
+          p.folded = true;
+          p.lastAction = 'fold';
+        } else {
+          needAfter = true;
+        }
+      } else {
+        p.folded = true;
+        p.lastAction = 'fold';
+      }
+    }
+
+    // 先兑现再清零，标记为离席而非玩破产
+    this.recordCashOut(room, p.name, p.chips);
+    room.leftMidHand.add(seat);
+    p.chips = 0;
+    p.connected = false;
+    if (!p.allIn) p.folded = true;
+
+    room.seatByPlayer.delete(p.id);
+    room.tokenBySeat.delete(seat);
+    const dt = room.disconnectTimers.get(seat);
+    if (dt) clearTimeout(dt);
+    room.disconnectTimers.delete(seat);
+    room.readySeats.delete(seat);
+    this.transferHostIfNeeded(room, p.id);
+
+    if (needAfter) {
+      this.afterAction(room);
+    } else {
+      this.broadcastAll(room);
+    }
+
+    // 若本手已结束（或 afterAction 刚结束），立刻清幽灵席
+    this.purgeLeftMidHandSeats(room);
+
+    if (
+      room.engine.seats.filter((s) => !s.isBot).length === 0 &&
+      room.spectators.size === 0
+    ) {
+      this.destroyRoom(room);
+      return;
+    }
+    this.refreshEmptyOnlineWatch(room);
+  }
+
+  private transferHostIfNeeded(room: Room, leavingId: string): void {
+    if (room.hostId !== leavingId) return;
+    const nextOnline = room.engine.seats.find(
+      (s) => !s.isBot && s.connected && s.id !== leavingId,
+    );
+    const nextAny = room.engine.seats.find(
+      (s) => !s.isBot && s.id !== leavingId,
+    );
+    if (nextOnline) {
+      room.hostId = nextOnline.id;
+      return;
+    }
+    if (nextAny) {
+      room.hostId = nextAny.id;
+      return;
+    }
+    // 无在座真人：暂授第一位观战者；其 sit_down 时若仍无真人房主则正式接管
+    const firstSpec = room.spectators.keys().next().value as string | undefined;
+    if (firstSpec) room.hostId = firstSpec;
+  }
+
+  /** 本手结束后移除局中离席幽灵；兑现离席后可能赢回的筹码（如全下摊牌） */
+  private purgeLeftMidHandSeats(room: Room): void {
+    if (room.leftMidHand.size === 0) return;
+    if (room.engine.phase !== 'waiting' && room.engine.phase !== 'hand_over') {
+      return;
+    }
+    for (const seat of [...room.leftMidHand]) {
+      room.leftMidHand.delete(seat);
+      const p = room.engine.seats.find((s) => s.seat === seat);
+      if (!p) continue;
+      // 弃牌离席时筹码已兑现为 0；全下离席可能在摊牌后有赢码
+      if (p.chips > 0) this.recordCashOut(room, p.name, p.chips);
+      room.engine.seats = room.engine.seats.filter((s) => s.seat !== seat);
+      room.readySeats.delete(seat);
+      room.sessionVotes.delete(seat);
+      room.seatByPlayer.delete(p.id);
+      room.tokenBySeat.delete(seat);
+      this.transferHostIfNeeded(room, p.id);
+    }
+  }
+
   private removeSeat(room: Room, seat: number, broadcast: boolean): void {
     const p = room.engine.seats.find((s) => s.seat === seat);
     if (!p) return;
 
+    // 局中离席走专用路径（fold + afterAction + 兑现）
     if (room.engine.phase !== 'waiting' && room.engine.phase !== 'hand_over') {
-      // mid-hand: fold and mark gone（暂不结算生涯，等真正离席）
-      if (!p.folded && room.engine.currentSeat === seat) {
-        room.engine.applyAction(seat, 'fold');
-      }
-      p.folded = true;
-      p.connected = false;
-      p.chips = 0;
+      this.voluntaryLeaveMidHand(room, seat, p);
+      return;
     }
+
+    const alreadyCashed = room.leftMidHand.has(seat);
+    room.leftMidHand.delete(seat);
 
     room.seatByPlayer.delete(p.id);
     room.tokenBySeat.delete(seat);
@@ -909,21 +1062,12 @@ export class RoomManager {
     if (dt) clearTimeout(dt);
     room.disconnectTimers.delete(seat);
 
-    if (room.engine.phase === 'waiting' || room.engine.phase === 'hand_over') {
-      // 离席兑现筹码，战绩保留在 lifetime
-      if (!p.isBot) this.recordCashOut(room, p.name, p.chips);
-      else this.recordCashOut(room, p.name, p.chips);
-      room.engine.seats = room.engine.seats.filter((s) => s.seat !== seat);
-      room.readySeats.delete(seat);
-    }
+    // 离席兑现筹码，战绩保留在 lifetime（局中离席已兑现则跳过）
+    if (!alreadyCashed) this.recordCashOut(room, p.name, p.chips);
+    room.engine.seats = room.engine.seats.filter((s) => s.seat !== seat);
+    room.readySeats.delete(seat);
 
-    if (room.hostId === p.id) {
-      // 房主离席：优先转给在线真人，否则转给离线真人；有人则保留房间
-      const nextOnline = room.engine.seats.find((s) => !s.isBot && s.connected);
-      const nextAny = room.engine.seats.find((s) => !s.isBot);
-      if (nextOnline) room.hostId = nextOnline.id;
-      else if (nextAny) room.hostId = nextAny.id;
-    }
+    this.transferHostIfNeeded(room, p.id);
 
     // 无人入座且无观战 → 销毁；仅观战仍保留房间
     if (
@@ -1160,13 +1304,13 @@ export class RoomManager {
     }
     this.broadcastAll(room);
 
-    // 断线真人 45 秒后默认投「准备继续」，避免卡死
+    // 45 秒后所有未投票真人默认「准备继续」（含在线挂机），避免表决卡死
     room.sessionVoteTimer = setTimeout(() => {
       room.sessionVoteTimer = null;
       if (!room.sessionEnded) return;
       let changed = false;
       for (const p of this.seatedHumans(room)) {
-        if (!p.connected && !room.sessionVotes.has(p.seat)) {
+        if (!room.sessionVotes.has(p.seat)) {
           room.sessionVotes.set(p.seat, 'continue');
           changed = true;
         }
@@ -1278,13 +1422,17 @@ export class RoomManager {
     this.tryStartAfterReady(room);
   }
 
-  /** 入座真人筹码是否已归零（AI 不算） */
+  /** 入座真人筹码是否已归零（AI 不算；局中主动离席幽灵不算「玩破产」） */
   private hasBrokeHuman(room: Room): boolean {
-    return room.engine.seats.some((p) => !p.isBot && p.chips <= 0);
+    return room.engine.seats.some(
+      (p) => !p.isBot && p.chips <= 0 && !room.leftMidHand.has(p.seat),
+    );
   }
 
   private firstBrokeHumanName(room: Room): string | null {
-    const p = room.engine.seats.find((s) => !s.isBot && s.chips <= 0);
+    const p = room.engine.seats.find(
+      (s) => !s.isBot && s.chips <= 0 && !room.leftMidHand.has(s.seat),
+    );
     return p?.name ?? null;
   }
 
@@ -1580,7 +1728,8 @@ export class RoomManager {
     this.broadcastAll(room);
     if (room.engine.phase === 'hand_over' && room.engine.lastResult) {
       this.emitHandResult(room);
-      // 本手结算后：任一入座真人筹码归零 → 会话结束表决（AI 归零不触发）
+      // 先清局中离席幽灵，再判断是否有人玩破产
+      this.purgeLeftMidHandSeats(room);
       if (this.hasBrokeHuman(room)) {
         this.enterSessionEndVote(room);
       } else {
@@ -1660,10 +1809,20 @@ export class RoomManager {
     room.actionTimeout = setTimeout(() => {
       if (room.engine.currentSeat !== seat) return;
       const legal = room.engine.getLegalActions(seat);
-      if (!legal) return;
-      if (legal.check) room.engine.applyAction(seat, 'check');
-      else room.engine.applyAction(seat, 'fold');
-      this.afterAction(room);
+      if (!legal) {
+        // 状态异常：清截止时间并重广播，避免永远卡在某人行动位
+        room.actionDeadline = null;
+        this.broadcastAll(room);
+        return;
+      }
+      const r = legal.check
+        ? room.engine.applyAction(seat, 'check')
+        : room.engine.applyAction(seat, 'fold');
+      if (r.ok) this.afterAction(room);
+      else {
+        room.actionDeadline = null;
+        this.broadcastAll(room);
+      }
     }, ms);
   }
 

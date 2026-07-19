@@ -6,6 +6,8 @@ const VoiceChat = (() => {
   let sendFn = null;
   let chunkTimer = null;
   let flushBusy = false;
+  /** 闭麦时若 flush 正忙，结束后再补一次 final flush */
+  let pendingStop = false;
   let mixCount = 0;
   const VOL_NORMAL = 1.0;
   const VOL_WITH_TTS = 1.0;
@@ -119,7 +121,11 @@ const VoiceChat = (() => {
    * @param {boolean} finalChunk 闭麦时 true：录完尾音发送最后一片，不再重启
    */
   async function flushChunk(finalChunk) {
-    if (flushBusy || !recorder) return;
+    if (flushBusy) {
+      if (finalChunk) pendingStop = true;
+      return;
+    }
+    if (!recorder) return;
     if (!finalChunk && !micOn) return;
     if (recorder.state !== 'recording') return;
     flushBusy = true;
@@ -150,13 +156,13 @@ const VoiceChat = (() => {
       rec.stop();
       await done;
 
-      // 尽快开下一段，缩短边界空洞
-      if (!finalChunk && micOn) {
+      // 尽快开下一段；若已请求闭麦则本片即为尾片
+      if (!finalChunk && micOn && !pendingStop) {
         startRecorder();
         armChunkTimer();
       }
     } catch (_) {
-      if (!finalChunk && micOn) {
+      if (!finalChunk && micOn && !pendingStop) {
         try {
           startRecorder();
           armChunkTimer();
@@ -164,6 +170,12 @@ const VoiceChat = (() => {
       }
     } finally {
       flushBusy = false;
+      if (pendingStop) {
+        pendingStop = false;
+        if (recorder && recorder.state === 'recording') {
+          await flushChunk(true);
+        }
+      }
     }
   }
 
@@ -193,10 +205,17 @@ const VoiceChat = (() => {
       clearTimeout(chunkTimer);
       chunkTimer = null;
     }
-    if (micOn && recorder && recorder.state === 'recording') {
-      try {
-        await flushChunk(true);
-      } catch (_) {}
+    if (micOn) {
+      if (flushBusy) {
+        pendingStop = true;
+        while (flushBusy || pendingStop) {
+          await sleep(40);
+        }
+      } else if (recorder && recorder.state === 'recording') {
+        try {
+          await flushChunk(true);
+        } catch (_) {}
+      }
     }
     micOn = false;
     try {

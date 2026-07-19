@@ -48,6 +48,8 @@ class VoiceRoom {
   final AudioPlayer _player = AudioPlayer();
   bool micOn = false;
   bool _chunkBusy = false;
+  /// 闭麦时若 flush 正忙，结束后再补一次 final flush
+  bool _pendingStop = false;
   bool _playBusy = false;
   bool _playPrimed = false;
   final List<(String, String)> _playQ = [];
@@ -171,7 +173,11 @@ class VoiceRoom {
 
   /// [finalChunk]=true 时闭麦：录完尾音后发送最后一片，不再重启
   Future<void> _flushChunk({required bool finalChunk}) async {
-    if (_chunkBusy) return;
+    if (_chunkBusy) {
+      // 闭麦请求不能丢：等当前 flush 结束后再补 final
+      if (finalChunk) _pendingStop = true;
+      return;
+    }
     if (!micOn && !finalChunk) return;
     final path = _recPath;
     if (path == null) return;
@@ -189,8 +195,8 @@ class VoiceRoom {
         debugPrint('voice_room stop: $e');
       }
 
-      // 尽快开下一段，缩短边界空洞
-      if (!finalChunk && micOn) {
+      // 尽快开下一段；若已请求闭麦则本片即为尾片，不再重启
+      if (!finalChunk && micOn && !_pendingStop) {
         try {
           final dir = await _dir();
           _recPath = _nextRecPath(dir);
@@ -199,13 +205,15 @@ class VoiceRoom {
         } catch (e) {
           debugPrint('voice_room restart: $e');
         }
+      } else {
+        _recPath = null;
       }
 
       final sendPath = stopped ?? path;
       await _sendFile(sendPath);
     } catch (e) {
       debugPrint('voice_room tick: $e');
-      if (!finalChunk && micOn) {
+      if (!finalChunk && micOn && !_pendingStop) {
         try {
           final dir = await _dir();
           _recPath = _nextRecPath(dir);
@@ -215,6 +223,13 @@ class VoiceRoom {
       }
     } finally {
       _chunkBusy = false;
+      if (_pendingStop) {
+        _pendingStop = false;
+        // 仅当已开下一段时才再刷尾片；否则当前片已是尾片
+        if (_recPath != null) {
+          await _flushChunk(finalChunk: true);
+        }
+      }
     }
   }
 
@@ -227,8 +242,14 @@ class VoiceRoom {
       } catch (_) {}
       return;
     }
-    // 先落尾音并发送最后一片，再标闭麦
-    await _flushChunk(finalChunk: true);
+    if (_chunkBusy) {
+      _pendingStop = true;
+      while (_chunkBusy || _pendingStop) {
+        await Future<void>.delayed(const Duration(milliseconds: 40));
+      }
+    } else {
+      await _flushChunk(finalChunk: true);
+    }
     micOn = false;
     _recPath = null;
     _client?.setMic(false);

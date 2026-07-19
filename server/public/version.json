@@ -1,8 +1,8 @@
 {
-  "versionCode": 14,
-  "versionName": "1.4.6",
+  "versionCode": 15,
+  "versionName": "1.4.7",
   "apkUrl": "http://81.69.249.166:8080/app/pok-release.apk",
   "force": false,
   "sizeBytes": 142811190,
-  "notes": "开麦尾音垫+更高码率+收端抖动缓冲，减少吃字与断续"
+  "notes": "修复开麦闭麦丢尾片；局中补筹不再清弃牌/全下；离席与会话表决稳定性"
 }

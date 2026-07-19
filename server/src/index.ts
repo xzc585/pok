@@ -216,6 +216,17 @@ wss.on('connection', (ws) => {
   rooms.attach(ws);
 });
 
+wss.on('error', (err) => {
+  console.error('[pok-server] wss error', err);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[pok-server] uncaughtException', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[pok-server] unhandledRejection', reason);
+});
+
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[pok-server] listening on http://0.0.0.0:${PORT}`);
   console.log(`[pok-server] websocket ws://0.0.0.0:${PORT}/ws`);
