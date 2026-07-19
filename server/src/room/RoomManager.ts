@@ -11,12 +11,15 @@ import type {
   RoomSettings,
   RoomStatePayload,
   ServerMessage,
+  SessionEndChoice,
+  SessionEndVote,
 } from '../protocol.js';
 import {
   AVATAR_COUNT,
   DEFAULT_BIG_BLIND,
   DEFAULT_MAX_RAISE,
   DEFAULT_STARTING_CHIPS,
+  MAX_REBUYS_PER_SESSION,
   MAX_SEATS,
   PROP_TYPES,
 } from '../protocol.js';
@@ -37,6 +40,8 @@ interface ClientConn {
   micOn: boolean;
   /** 在房间内但未入座 */
   spectating: boolean;
+  /** 上次补筹时间，防连点 */
+  lastRebuyAt: number;
 }
 
 interface LifetimeRec {
@@ -72,6 +77,21 @@ interface Room {
   actionDeadline: number | null;
   /** 全员离线后的销毁定时器 */
   emptyOnlineTimer: NodeJS.Timeout | null;
+  /**
+   * 会话是否因真人筹码归零而结束（表决阶段）。
+   * 补筹次数作用域：直到全员一致「开新一局」才清零。
+   */
+  sessionEnded: boolean;
+  /** 触发会话结束的真人昵称 */
+  sessionEndedBy: string | null;
+  /** seat → 会话结束表决（仅真人；可改选） */
+  sessionVotes: Map<number, SessionEndChoice>;
+  /** 全员已选但选择不一致 */
+  sessionVoteMismatch: boolean;
+  /** 断线真人自动投「继续」的定时器 */
+  sessionVoteTimer: NodeJS.Timeout | null;
+  /** 昵称 → 本会话补筹次数（初始买入不计；新局清零） */
+  rebuyCountByName: Map<string, number>;
 }
 
 const ACTION_TIMEOUT_MS = 30_000;
@@ -116,6 +136,7 @@ export class RoomManager {
       pendingAvatarUrl: null,
       micOn: false,
       spectating: false,
+      lastRebuyAt: 0,
     };
     this.clients.set(ws, client);
 
@@ -209,6 +230,9 @@ export class RoomManager {
       case 'ready':
         this.playerReady(client);
         break;
+      case 'session_choice':
+        this.sessionChoice(client, msg.choice);
+        break;
       case 'action':
         this.playerAction(client, msg.action, msg.amount);
         break;
@@ -232,7 +256,7 @@ export class RoomManager {
     }
   }
 
-  /** 破产小彩蛋：仅筹码恰好为 0 时发放 100，无支付校验 */
+  /** 补筹：入座玩家随时可领 +100（娱乐用，无支付校验）；计入买入；每会话最多 10 次 */
   private brokeBonus(client: ClientConn): void {
     const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined;
     if (!room) {
@@ -241,7 +265,7 @@ export class RoomManager {
     }
     const seat = room.seatByPlayer.get(client.id);
     if (seat === undefined) {
-      this.send(client, { type: 'error', message: '未入座' });
+      this.send(client, { type: 'error', message: '未入座，无法补筹' });
       return;
     }
     const p = room.engine.seats.find((s) => s.seat === seat);
@@ -249,23 +273,35 @@ export class RoomManager {
       this.send(client, { type: 'error', message: '无效座位' });
       return;
     }
-    // 牌局中不发，避免干扰进行中的一手
-    if (room.engine.phase !== 'waiting' && room.engine.phase !== 'hand_over') {
-      this.send(client, { type: 'error', message: '牌局进行中，请等本局结束再补筹' });
-      return;
-    }
-    if (p.chips !== 0) {
-      // 正常点击 / 有余额：不给积分（小彩蛋只对破产生效）
+    const used = room.rebuyCountByName.get(p.name) || 0;
+    if (used >= MAX_REBUYS_PER_SESSION) {
       this.send(client, {
         type: 'error',
-        message: '账户仍有筹码，本次不发放（扫码仅供娱乐）',
+        message: `每人最多补筹 ${MAX_REBUYS_PER_SESSION} 次，已达上限（可开始新局重置）`,
       });
       return;
     }
-    p.chips = 100;
-    p.folded = false;
-    p.allIn = false;
+    // 简单防连点刷屏
+    const now = Date.now();
+    if (client.lastRebuyAt && now - client.lastRebuyAt < 800) {
+      this.send(client, { type: 'error', message: '补筹太快，请稍候' });
+      return;
+    }
+    client.lastRebuyAt = now;
+
+    const amount = 100;
+    p.chips += amount;
+    if (p.chips > 0) {
+      p.folded = false;
+      p.allIn = false;
+    }
+    room.rebuyCountByName.set(p.name, used + 1);
+    this.recordBuyIn(room, p.name, p.avatarId, amount, false);
     this.broadcastAll(room);
+    // 已表决「继续」后的局间：补筹成功可尝试开下一手
+    if (!room.sessionEnded && room.engine.phase === 'hand_over') {
+      this.tryStartAfterReady(room);
+    }
   }
 
   private createRoom(
@@ -338,6 +374,12 @@ export class RoomManager {
       autoReadyTimer: null,
       actionDeadline: null,
       emptyOnlineTimer: null,
+      sessionEnded: false,
+      sessionEndedBy: null,
+      sessionVotes: new Map(),
+      sessionVoteMismatch: false,
+      sessionVoteTimer: null,
+      rebuyCountByName: new Map(),
     };
     this.rooms.set(code, room);
     this.recordBuyIn(room, trimmed, avatarId, startingChips, false);
@@ -483,25 +525,31 @@ export class RoomManager {
       return;
     }
 
+    // 同名已有座位 → 自动走重连（在线则弹顶号确认）
+    const seated = room.engine.seats.find(
+      (s) => !s.isBot && s.name === trimmed,
+    );
+    if (seated) {
+      this.reconnect(client, code, trimmed, avatarId, false);
+      return;
+    }
+
     const midHand =
       room.engine.phase !== 'waiting' && room.engine.phase !== 'hand_over';
     const wantSpectate = spectate || midHand;
 
-    if (this.nameInUse(room, trimmed, client.id)) {
-      // 同名已在座位上 → 引导重连
-      const seated = room.engine.seats.find((s) => !s.isBot && s.name === trimmed);
-      if (seated) {
-        this.send(client, {
-          type: 'error',
-          message: '昵称已在座位上，请用「断线重连」回到原位，或换昵称观战',
-        });
-        return;
+    // 观战席同名占用
+    for (const [sid, sp] of room.spectators) {
+      if (sp.name === trimmed && sid !== client.id) {
+        const occ = [...this.clients.values()].find((c) => c.id === sid);
+        if (occ && occ.ws.readyState === WebSocket.OPEN) {
+          this.send(client, {
+            type: 'error',
+            message: `昵称「${trimmed}」已在房内观战，请换一个昵称`,
+          });
+          return;
+        }
       }
-      this.send(client, {
-        type: 'error',
-        message: '昵称已被占用，请换一个',
-      });
-      return;
     }
 
     if (client.roomCode) this.leaveRoom(client, true);
@@ -525,13 +573,36 @@ export class RoomManager {
     }
 
     if (room.engine.seats.length >= MAX_SEATS) {
-      this.send(client, { type: 'error', message: '座位已满，可先观战' });
+      // 座位满 → 自动观战
+      room.spectators.set(client.id, { name: trimmed, avatarId: av });
+      client.name = trimmed;
+      client.avatarId = av;
+      client.roomCode = code;
+      client.spectating = true;
+      this.send(client, {
+        type: 'joined',
+        roomCode: code,
+        playerId: client.id,
+      });
+      this.broadcastAll(room);
+      this.refreshEmptyOnlineWatch(room);
       return;
     }
 
     const seat = this.nextFreeSeat(room);
     if (seat < 0) {
-      this.send(client, { type: 'error', message: '座位已满，可先观战' });
+      room.spectators.set(client.id, { name: trimmed, avatarId: av });
+      client.name = trimmed;
+      client.avatarId = av;
+      client.roomCode = code;
+      client.spectating = true;
+      this.send(client, {
+        type: 'joined',
+        roomCode: code,
+        playerId: client.id,
+      });
+      this.broadcastAll(room);
+      this.refreshEmptyOnlineWatch(room);
       return;
     }
 
@@ -863,6 +934,18 @@ export class RoomManager {
       return;
     }
 
+    // 表决中有人离席：去掉其票并重新统计
+    if (room.sessionEnded) {
+      room.sessionVotes.delete(seat);
+      if (!room.sessionEndedBy || room.sessionEndedBy === p.name) {
+        room.sessionEndedBy = this.firstBrokeHumanName(room);
+      }
+      if (broadcast) this.broadcastAll(room);
+      this.resolveSessionVotes(room);
+      this.refreshEmptyOnlineWatch(room);
+      return;
+    }
+
     if (broadcast) this.broadcastAll(room);
     this.refreshEmptyOnlineWatch(room);
   }
@@ -891,6 +974,8 @@ export class RoomManager {
     room.actionTimeout = null;
     if (room.autoReadyTimer) clearTimeout(room.autoReadyTimer);
     room.autoReadyTimer = null;
+    if (room.sessionVoteTimer) clearTimeout(room.sessionVoteTimer);
+    room.sessionVoteTimer = null;
     if (room.emptyOnlineTimer) clearTimeout(room.emptyOnlineTimer);
     room.emptyOnlineTimer = null;
     room.actionDeadline = null;
@@ -979,6 +1064,13 @@ export class RoomManager {
   private startGame(client: ClientConn): void {
     const room = this.getHostRoom(client);
     if (!room) return;
+    if (room.sessionEnded) {
+      this.send(client, {
+        type: 'error',
+        message: '本局已结束：请在排行榜中统一选择「准备继续」或「开新一局」',
+      });
+      return;
+    }
     // 首局由房主开始；局间必须全员准备，不能直接点开始跳过
     if (room.engine.phase === 'hand_over' && room.engine.handNumber > 0) {
       this.send(client, {
@@ -1002,6 +1094,154 @@ export class RoomManager {
     this.beginHand(room);
   }
 
+  /**
+   * 重置会话筹码与补筹次数（房间生涯榜保留）。
+   * 每人先兑现当前筹码，再按起始筹码记一笔新买入。
+   */
+  private resetSessionStacks(room: Room): void {
+    this.clearTimers(room);
+    for (const p of room.engine.seats) {
+      this.recordCashOut(room, p.name, p.chips);
+      p.chips = room.settings.startingChips;
+      p.bet = 0;
+      p.totalBet = 0;
+      p.folded = false;
+      p.allIn = false;
+      p.holeCards = [];
+      p.lastAction = null;
+      this.recordBuyIn(
+        room,
+        p.name,
+        p.avatarId,
+        room.settings.startingChips,
+        p.isBot,
+      );
+    }
+    room.rebuyCountByName.clear();
+    room.readySeats.clear();
+    room.engine.phase = 'waiting';
+    room.engine.handNumber = 0;
+    room.engine.communityCards = [];
+    room.engine.currentSeat = null;
+    room.engine.dealerSeat = null;
+    room.engine.lastResult = null;
+    room.actionDeadline = null;
+  }
+
+  private clearSessionEndState(room: Room): void {
+    room.sessionEnded = false;
+    room.sessionEndedBy = null;
+    room.sessionVotes.clear();
+    room.sessionVoteMismatch = false;
+    if (room.sessionVoteTimer) {
+      clearTimeout(room.sessionVoteTimer);
+      room.sessionVoteTimer = null;
+    }
+  }
+
+  private seatedHumans(room: Room) {
+    return room.engine.seats.filter((p) => !p.isBot);
+  }
+
+  /** 真人破产 → 进入表决，不自动开下一手 */
+  private enterSessionEndVote(room: Room): void {
+    room.sessionEnded = true;
+    room.sessionEndedBy = this.firstBrokeHumanName(room);
+    room.sessionVotes.clear();
+    room.sessionVoteMismatch = false;
+    room.readySeats.clear();
+    if (room.autoReadyTimer) {
+      clearTimeout(room.autoReadyTimer);
+      room.autoReadyTimer = null;
+    }
+    if (room.sessionVoteTimer) {
+      clearTimeout(room.sessionVoteTimer);
+      room.sessionVoteTimer = null;
+    }
+    this.broadcastAll(room);
+
+    // 断线真人 45 秒后默认投「准备继续」，避免卡死
+    room.sessionVoteTimer = setTimeout(() => {
+      room.sessionVoteTimer = null;
+      if (!room.sessionEnded) return;
+      let changed = false;
+      for (const p of this.seatedHumans(room)) {
+        if (!p.connected && !room.sessionVotes.has(p.seat)) {
+          room.sessionVotes.set(p.seat, 'continue');
+          changed = true;
+        }
+      }
+      if (changed) this.resolveSessionVotes(room);
+      else this.broadcastAll(room);
+    }, 45000);
+  }
+
+  private sessionChoice(client: ClientConn, choice: SessionEndChoice): void {
+    if (choice !== 'continue' && choice !== 'new_game') {
+      this.send(client, { type: 'error', message: '无效选择' });
+      return;
+    }
+    if (!client.roomCode) {
+      this.send(client, { type: 'error', message: '不在房间中' });
+      return;
+    }
+    const room = this.rooms.get(client.roomCode);
+    if (!room) return;
+    if (!room.sessionEnded) {
+      this.send(client, { type: 'error', message: '当前不是结算表决阶段' });
+      return;
+    }
+    const seat = room.seatByPlayer.get(client.id);
+    if (seat === undefined) {
+      this.send(client, { type: 'error', message: '你不在座位上' });
+      return;
+    }
+    const p = room.engine.seats.find((s) => s.seat === seat);
+    if (!p || p.isBot) {
+      this.send(client, { type: 'error', message: '仅入座真人可表决' });
+      return;
+    }
+    room.sessionVotes.set(seat, choice);
+    this.resolveSessionVotes(room);
+  }
+
+  /**
+   * 全员一致才生效；不一致则保持排行榜并允许改选。
+   */
+  private resolveSessionVotes(room: Room): void {
+    if (!room.sessionEnded) return;
+    const humans = this.seatedHumans(room);
+    if (humans.length === 0) {
+      this.clearSessionEndState(room);
+      room.engine.phase = 'waiting';
+      this.broadcastAll(room);
+      return;
+    }
+    const allVoted = humans.every((p) => room.sessionVotes.has(p.seat));
+    if (!allVoted) {
+      room.sessionVoteMismatch = false;
+      this.broadcastAll(room);
+      return;
+    }
+    const choices = new Set(humans.map((p) => room.sessionVotes.get(p.seat)!));
+    if (choices.size > 1) {
+      room.sessionVoteMismatch = true;
+      this.broadcastAll(room);
+      return;
+    }
+    const decision = [...choices][0];
+    room.sessionVoteMismatch = false;
+    if (decision === 'new_game') {
+      this.clearSessionEndState(room);
+      this.resetSessionStacks(room);
+      this.broadcastAll(room);
+      return;
+    }
+    // 全员「准备继续」：保留筹码/买入/补筹次数，进入局间准备
+    this.clearSessionEndState(room);
+    this.enterReadyPhase(room);
+  }
+
   private playerReady(client: ClientConn): void {
     if (!client.roomCode) {
       this.send(client, { type: 'error', message: '不在房间中' });
@@ -1009,6 +1249,13 @@ export class RoomManager {
     }
     const room = this.rooms.get(client.roomCode);
     if (!room) return;
+    if (room.sessionEnded) {
+      this.send(client, {
+        type: 'error',
+        message: '请先在排行榜中选择「准备继续」或「开新一局」',
+      });
+      return;
+    }
     if (room.engine.phase !== 'hand_over' || room.engine.handNumber <= 0) {
       this.send(client, { type: 'error', message: '当前不是准备阶段' });
       return;
@@ -1020,12 +1267,25 @@ export class RoomManager {
     }
     const p = room.engine.seats.find((s) => s.seat === seat);
     if (!p || p.chips <= 0) {
-      this.send(client, { type: 'error', message: '你没有筹码，无需准备' });
+      this.send(client, {
+        type: 'error',
+        message: '请先补筹后再点「准备」',
+      });
       return;
     }
     room.readySeats.add(seat);
     this.broadcastAll(room);
     this.tryStartAfterReady(room);
+  }
+
+  /** 入座真人筹码是否已归零（AI 不算） */
+  private hasBrokeHuman(room: Room): boolean {
+    return room.engine.seats.some((p) => !p.isBot && p.chips <= 0);
+  }
+
+  private firstBrokeHumanName(room: Room): string | null {
+    const p = room.engine.seats.find((s) => !s.isBot && s.chips <= 0);
+    return p?.name ?? null;
   }
 
   private enterReadyPhase(room: Room): void {
@@ -1048,7 +1308,7 @@ export class RoomManager {
     // 45 秒后给仍断线的有筹码玩家自动点准备
     room.autoReadyTimer = setTimeout(() => {
       room.autoReadyTimer = null;
-      if (room.engine.phase !== 'hand_over') return;
+      if (room.engine.phase !== 'hand_over' || room.sessionEnded) return;
       for (const p of room.engine.seats) {
         if (p.chips > 0 && !p.connected && !p.isBot) {
           room.readySeats.add(p.seat);
@@ -1067,6 +1327,9 @@ export class RoomManager {
 
   private tryStartAfterReady(room: Room): void {
     if (room.engine.phase !== 'hand_over') return;
+    if (room.sessionEnded) return;
+    // 仍有破产真人：等补筹或离席，不再次触发会话结束表决
+    if (this.hasBrokeHuman(room)) return;
     if (!this.allRequiredReady(room)) return;
     // 仍至少 2 人有筹码
     const alive = room.engine.seats.filter((p) => p.chips > 0);
@@ -1084,6 +1347,7 @@ export class RoomManager {
     this.clearTimers(room);
     room.readySeats.clear();
     room.actionDeadline = null;
+    this.clearSessionEndState(room);
     room.engine.seats = room.engine.seats.filter((p) => p.chips > 0 || !p.isBot);
     room.engine.lastResult = null;
     room.engine.smallBlind = room.settings.smallBlind;
@@ -1316,7 +1580,12 @@ export class RoomManager {
     this.broadcastAll(room);
     if (room.engine.phase === 'hand_over' && room.engine.lastResult) {
       this.emitHandResult(room);
-      this.enterReadyPhase(room);
+      // 本手结算后：任一入座真人筹码归零 → 会话结束表决（AI 归零不触发）
+      if (this.hasBrokeHuman(room)) {
+        this.enterSessionEndVote(room);
+      } else {
+        this.enterReadyPhase(room);
+      }
       return;
     }
     this.scheduleBots(room);
@@ -1429,7 +1698,15 @@ export class RoomManager {
     const showAll = engine.phase === 'showdown' || engine.phase === 'hand_over';
     const blinds = this.inferBlindSeats(engine);
 
+    const micOnByPlayer = new Map<string, boolean>();
+    for (const c of this.clients.values()) {
+      if (c.roomCode === room.code && c.micOn) {
+        micOnByPlayer.set(c.id, true);
+      }
+    }
+
     const seats: PublicSeat[] = [];
+    const micOnSeats: number[] = [];
     for (let i = 0; i < MAX_SEATS; i++) {
       const p = engine.seats.find((s) => s.seat === i);
       if (!p) continue;
@@ -1439,6 +1716,8 @@ export class RoomManager {
         (showAll && !p.folded && p.holeCards.length > 0) ||
         (engine.phase === 'hand_over' &&
           engine.lastResult?.winners.some((w) => w.seat === p.seat));
+      const micOn = !p.isBot && !!micOnByPlayer.get(p.id);
+      if (micOn) micOnSeats.push(p.seat);
 
       seats.push({
         seat: p.seat,
@@ -1452,6 +1731,7 @@ export class RoomManager {
         folded: p.folded,
         allIn: p.allIn,
         connected: p.connected,
+        micOn,
         isDealer: engine.dealerSeat === p.seat,
         isSmallBlind: blinds.sb === p.seat,
         isBigBlind: blinds.bb === p.seat,
@@ -1482,6 +1762,7 @@ export class RoomManager {
             ? seated.connected
             : spectating,
           seated: !!seated,
+          rebuyCount: room.rebuyCountByName.get(rec.name) || 0,
         };
       })
       .sort((a, b) => b.net - a.net || b.chips - a.chips);
@@ -1493,6 +1774,24 @@ export class RoomManager {
 
     const isSpectator =
       viewerSeat === null && room.spectators.has(viewerId);
+
+    let yourRebuyCount = 0;
+    let yourSessionChoice: SessionEndChoice | null = null;
+    if (viewerSeat !== null) {
+      const me = engine.seats.find((s) => s.seat === viewerSeat);
+      if (me) yourRebuyCount = room.rebuyCountByName.get(me.name) || 0;
+      if (room.sessionEnded && room.sessionVotes.has(viewerSeat)) {
+        yourSessionChoice = room.sessionVotes.get(viewerSeat) ?? null;
+      }
+    }
+
+    const sessionVotes: SessionEndVote[] = room.sessionEnded
+      ? this.seatedHumans(room).map((p) => ({
+          seat: p.seat,
+          name: p.name,
+          choice: room.sessionVotes.get(p.seat) ?? null,
+        }))
+      : [];
 
     return {
       roomCode: room.code,
@@ -1515,13 +1814,23 @@ export class RoomManager {
       chat: room.chat.slice(-40),
       readySeats: [...room.readySeats],
       awaitingReady:
-        engine.phase === 'hand_over' && engine.handNumber > 0,
+        !room.sessionEnded &&
+        engine.phase === 'hand_over' &&
+        engine.handNumber > 0,
       youReady:
         viewerSeat !== null ? room.readySeats.has(viewerSeat) : false,
       actionDeadline: room.actionDeadline,
       actionTimeoutSec: Math.round(ACTION_TIMEOUT_MS / 1000),
       isSpectator,
       spectatorCount: room.spectators.size,
+      micOnSeats,
+      sessionEnded: room.sessionEnded,
+      sessionEndedBy: room.sessionEndedBy,
+      sessionVotes,
+      yourSessionChoice,
+      sessionVoteMismatch: room.sessionVoteMismatch,
+      yourRebuyCount,
+      maxRebuys: MAX_REBUYS_PER_SESSION,
     };
   }
 

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
+<meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -9,11 +9,846 @@
   <meta name="apple-mobile-web-app-title" content="POK扑克" />
   <meta name="format-detection" content="telephone=no" />
   <meta name="theme-color" content="#0B1F16" />
+  <meta name="screen-orientation" content="any" />
   <title>POK 德州扑克</title>
-  <link rel="stylesheet" href="./styles.css" />
+  <style>
+    /* 允许横竖屏；部分 WebView 会读此提示 */
+    @media screen {
+      html { height: 100%; }
+    }
+  </style>
+  <style id="pok-bundle">
+:root {
+  --gold: #c9a227;
+  --gold-soft: #e8d5a3;
+  --felt: #0b1f16;
+  --panel: #102018;
+  --danger: #8b2942;
+  --ok: #2f5d50;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--felt);
+  color: #f2f2f2;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  height: 100%;
+}
+button, input { font: inherit; }
+.hidden { display: none !important; }
+.muted { color: rgba(255,255,255,.45); }
+.small { font-size: 12px; }
+
+#app {
+  min-height: 100vh;
+  min-height: 100dvh;
+  min-height: -webkit-fill-available;
+}
+body.immersive #lobby .tips,
+body.immersive #lobby .hero p { display: none; }
+
+/* 沉浸：牌桌占满，顶栏更扁，操作按钮更大；横竖屏均可 */
+body.immersive .table-view {
+  padding-top: env(safe-area-inset-top, 0px);
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+body.immersive .topbar {
+  padding: 4px 8px;
+  background: rgba(8, 20, 14, 0.72);
+}
+body.immersive .top-left .muted { display: none; }
+body.immersive .felt {
+  max-height: none;
+  min-height: 0;
+  margin: 6px auto;
+  border-width: 4px;
+}
+body.immersive .action-bar {
+  margin: 0 6px 6px;
+  padding: 12px 10px;
+}
+body.immersive .act-btns .btn {
+  min-height: 48px;
+  min-width: 88px;
+  font-size: 15px;
+  padding: 12px 14px;
+  border-radius: 12px;
+}
+body.immersive .host-btns .btn {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.block-ish {
+  width: 100%;
+  margin: 0 0 12px;
+}
+select.select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, #c9a227 50%),
+    linear-gradient(135deg, #c9a227 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%;
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+  padding-right: 32px;
+}
+.voice-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.view { padding: 16px 14px calc(24px + var(--safe-bottom)); }
+
+.hero { text-align: center; margin-bottom: 18px; }
+.hero h1 {
+  margin: 0;
+  font-size: 48px;
+  letter-spacing: 8px;
+  color: var(--gold);
+}
+.hero p { margin: 6px 0 10px; color: var(--gold-soft); font-size: 14px; }
+.server-line { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; }
+.badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.badge.on { background: rgba(47,93,80,.7); color: #b8f0d0; }
+.badge.off { background: rgba(139,41,66,.55); color: #ffd0d8; }
+
+.panel {
+  background: rgba(16,32,24,.92);
+  border: 1px solid rgba(201,162,39,.28);
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+label { display: block; color: var(--gold-soft); font-size: 12px; margin: 10px 0 6px; }
+label:first-child { margin-top: 0; }
+input {
+  width: 100%;
+  background: #152820;
+  border: 1px solid rgba(201,162,39,.35);
+  border-radius: 10px;
+  padding: 11px 12px;
+  color: #fff;
+  outline: none;
+}
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row-between { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; color: var(--gold-soft); }
+
+.avatar-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.avatar {
+  flex: 0 0 auto;
+  width: 40px; height: 40px;
+  border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+.avatar.active { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(201,162,39,.25); }
+
+.btn-col { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.btn {
+  border: none;
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.btn.gold { background: linear-gradient(180deg,#d4b03a,#a8841a); color: #1a1405; }
+.btn.ok { background: var(--ok); color: #fff; }
+.btn.dark { background: #1a2e24; color: var(--gold-soft); border: 1px solid rgba(201,162,39,.35); }
+.btn.danger { background: var(--danger); color: #fff; }
+.btn.ghost { background: transparent; color: var(--gold-soft); border: 1px solid rgba(201,162,39,.4); }
+.btn.mini { padding: 7px 10px; font-size: 12px; }
+.btn.block { width: 100%; margin-top: 12px; }
+.btn:disabled { opacity: .45; }
+.linkish {
+  display: block; width: 100%; margin-top: 12px;
+  background: none; border: none; color: var(--gold); font-size: 13px; cursor: pointer;
+}
+.advanced { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(201,162,39,.2); }
+.room-list { font-size: 13px; }
+.room-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255,255,255,.06);
+  cursor: pointer;
+}
+.room-item .code { color: var(--gold); font-weight: 700; letter-spacing: 2px; font-size: 18px; grid-column: 1; }
+.room-item .muted { grid-column: 1; }
+.room-item .room-act {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(201,162,39,.45);
+  color: #E8D5A3;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.tips { text-align: center; font-size: 12px; color: rgba(255,255,255,.35); line-height: 1.5; }
+
+/* ========== 牌桌（斗地主风格紧凑） ========== */
+.table-view {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-bottom: var(--safe-bottom);
+}
+
+.topbar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 10px;
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
+  background: rgba(16,32,24,.96);
+  border-bottom: 1px solid rgba(201,162,39,.25);
+  flex-shrink: 0;
+  gap: 8px;
+}
+.top-left { min-width: 0; flex: 1; }
+.room-no { color: var(--gold); font-weight: 700; font-size: 15px; }
+.top-actions { display: flex; gap: 5px; flex-shrink: 0; }
+.icon-btn {
+  width: 38px; height: 38px; border-radius: 50%;
+  background: #1a2e24; border: 1px solid rgba(201,162,39,.35);
+  color: var(--gold-soft); cursor: pointer; font-size: 15px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0;
+}
+.icon-btn.active {
+  color: #0b1f16;
+  background: linear-gradient(180deg,#d4b03a,#a8841a);
+  border-color: transparent;
+}
+.icon-btn.rebuy {
+  /* 占位固定，避免显示/隐藏导致顶栏错位 */
+  flex-shrink: 0;
+}
+.icon-btn.rebuy:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.icon-btn.rebuy:not(:disabled) {
+  color: #ffe082;
+  border-color: rgba(255, 213, 79, 0.55);
+}
+.rebuy-card .rebuy-hint {
+  margin: 10px 0 14px;
+  color: var(--gold-soft);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+}
+.rebuy-card .rebuy-qr {
+  display: block;
+  width: 168px;
+  max-width: 55vw;
+  height: auto;
+  margin: 0 auto 12px;
+  border-radius: 10px;
+  background: #fff;
+}
+.rebuy-card .btn.block { width: 100%; margin-top: 8px; }
+.icon-btn.offline-pulse {
+  color: #81c784;
+  box-shadow: 0 0 0 2px rgba(129,199,132,.35);
+}
+
+.turn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px 8px;
+  background: rgba(201,162,39,.35);
+  color: #fff8e1;
+  font-weight: 700;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+/* 倒计时环：用 conic-gradient */
+.cd-ring {
+  --p: 1;
+  --c: #ffd54f;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at center, #122a1e 58%, transparent 59%),
+    conic-gradient(var(--c) calc(var(--p) * 1turn), rgba(255,255,255,.2) 0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--c);
+  flex-shrink: 0;
+}
+.cd-ring.urgent { --c: #e53935; }
+.cd-ring.sm { width: 28px; height: 28px; font-size: 11px; }
+
+.table-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 0;
+}
+
+.felt {
+  position: relative;
+  /* 竖屏：椭圆桌面按视口协调缩放，顶部座位不被裁切 */
+  width: min(94vw, 480px);
+  flex: 0 1 auto;
+  aspect-ratio: 0.88 / 1;
+  max-height: calc(100dvh - 210px);
+  min-height: 280px;
+  margin: 6px auto;
+  border-radius: 50% / 46%;
+  background: radial-gradient(ellipse at center, #1a4a35 0%, #0f2e22 55%, #0a1f17 100%);
+  border: 5px solid #3d2a12;
+  overflow: visible;
+  box-sizing: border-box;
+}
+body.immersive .felt {
+  max-height: calc(100dvh - 150px);
+  min-height: 300px;
+}
+#seats {
+  position: absolute;
+  inset: 0;
+  /* 内缩坐标系，顶部/底部玩家完整显示 */
+  padding: 11% 7% 13% 7%;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+#seats .seat { pointer-events: auto; }
+.pot {
+  position: absolute; left: 50%; top: 38%; transform: translate(-50%,-50%);
+  color: var(--gold-soft); font-weight: 700; z-index: 2; font-size: 14px;
+}
+.board {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  display: flex; gap: 3px; z-index: 2; min-height: 44px; align-items: center;
+}
+.card {
+  width: 30px; height: 44px; border-radius: 4px;
+  background: #fff; color: #111;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700;
+  box-shadow: 0 2px 6px rgba(0,0,0,.35);
+}
+.card.red { color: #c62828; }
+.card.back { background: linear-gradient(145deg,#1e3a8a,#312e81); color: var(--gold-soft); }
+.card.mini { width: 20px; height: 30px; font-size: 8px; }
+
+.seat {
+  position: absolute; width: 78px; transform: translate(-50%,-50%);
+  text-align: center; z-index: 3; cursor: pointer;
+}
+.seat.turn .av { box-shadow: 0 0 0 3px rgba(201,162,39,.85); }
+.seat.folded { opacity: .42; }
+.seat-stack { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+
+.bubble {
+  max-width: 110px;
+  padding: 4px 8px;
+  background: #fffde7;
+  color: #222;
+  border: 1px solid #ffc107;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  margin-bottom: 2px;
+  word-break: break-all;
+}
+
+.av-wrap { position: relative; width: 38px; height: 38px; margin: 0 auto; }
+.av {
+  width: 38px; height: 38px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700; font-size: 12px; position: relative; overflow: hidden;
+}
+.av img { width: 100%; height: 100%; object-fit: cover; }
+.mic-dot {
+  position: absolute; right: -6px; top: -4px; z-index: 2;
+  width: 16px; height: 16px; border-radius: 50%;
+  font-size: 9px; line-height: 16px; text-align: center;
+  background: #424242; border: 1px solid #0d1a14;
+}
+.mic-dot.on { background: #2e7d32; }
+.mic-tag { font-size: 9px; color: #9aa; }
+.mic-tag.on { color: #81c784; }
+.badge-s {
+  position: absolute; right: -5px; bottom: -2px;
+  font-size: 9px; padding: 1px 3px; border-radius: 3px;
+  background: var(--gold); color: #1a1405;
+}
+.name, .chips, .bet, .act { font-size: 10px; line-height: 1.2; }
+.name { color: #fff; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 76px; }
+.chips { color: var(--gold); }
+.bet { color: #9ad7b8; }
+.act { color: #ffd27a; }
+.holes { display: flex; justify-content: center; gap: 2px; margin-top: 2px; }
+.empty-seat {
+  width: 38px; height: 38px; margin: 0 auto; border-radius: 50%;
+  border: 1px dashed rgba(255,255,255,.2); color: rgba(255,255,255,.25);
+  font-size: 10px; display: flex; align-items: center; justify-content: center;
+}
+
+/* 小浮层积分榜（左侧，避免挡操作） */
+.rank-float {
+  position: absolute;
+  top: 6px;
+  left: 10px;
+  right: auto;
+  width: 150px;
+  max-height: 200px;
+  overflow: auto;
+  background: rgba(18, 32, 24, 0.94);
+  border: 1px solid rgba(201,162,39,.4);
+  border-radius: 10px;
+  padding: 8px 10px;
+  z-index: 15;
+  box-shadow: 0 6px 18px rgba(0,0,0,.35);
+}
+.rank-title {
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.rank-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 0;
+  font-size: 12px;
+  border-bottom: 1px solid rgba(255,255,255,.05);
+}
+.rank-item:last-child { border-bottom: none; }
+.rank-no { width: 14px; color: var(--gold-soft); flex-shrink: 0; }
+.rank-av {
+  width: 20px; height: 20px; border-radius: 50%;
+  flex-shrink: 0; font-size: 9px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+}
+.rank-name {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rank-chips { color: #ffe082; font-weight: 700; flex-shrink: 0; }
+
+.host-bar, .action-bar {
+  margin: 0 10px 8px;
+  padding: 10px;
+  background: rgba(16,32,24,.96);
+  border-radius: 10px;
+  border: 1px solid rgba(201,162,39,.28);
+  flex-shrink: 0;
+}
+.host-btns, .act-btns {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px;
+  justify-content: center;
+}
+.host-btns .btn, .act-btns .btn {
+  margin: 0;
+  padding: 11px 14px;
+  font-size: 14px;
+  min-height: 44px;
+  min-width: 76px;
+}
+.quick { display: flex; gap: 6px; margin-bottom: 6px; }
+.quick button {
+  background: transparent; border: 1px solid rgba(201,162,39,.4);
+  color: var(--gold-soft); border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer;
+}
+.slider-row { color: var(--gold-soft); font-size: 12px; }
+.slider-row input { padding: 0; border: none; background: transparent; }
+
+/* 聊天弹窗：从按钮延申 */
+.chat-pop {
+  position: fixed;
+  z-index: 46;
+  width: min(300px, calc(100vw - 24px));
+  max-height: min(420px, 70vh);
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  background: rgba(18, 34, 26, 0.97);
+  border: 1px solid rgba(201, 162, 39, 0.55);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+.chat-pop-title {
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.quick-chats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 120px;
+  overflow: auto;
+  margin-bottom: 8px;
+}
+.quick-chip {
+  border: 1px solid rgba(201, 162, 39, 0.35);
+  background: #1a2e24;
+  color: #e8d5a3;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 11px;
+  cursor: pointer;
+  line-height: 1.3;
+}
+.chat-pop-list {
+  flex: 1;
+  min-height: 72px;
+  max-height: 140px;
+  overflow: auto;
+  font-size: 12px;
+  margin-bottom: 8px;
+  border-top: 1px solid rgba(255,255,255,.06);
+  padding-top: 6px;
+}
+.chat-item { margin-bottom: 3px; color: #e0e0e0; }
+.chat-item b { color: var(--gold); font-weight: 600; margin-right: 4px; }
+.chat-pop-input {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.chat-pop-input input {
+  flex: 1;
+  padding: 8px 10px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+
+/* 道具：头像旁小气泡 */
+.prop-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  background: transparent;
+}
+.prop-pop {
+  position: fixed;
+  z-index: 46;
+  width: 168px;
+  padding: 8px 8px 10px;
+  background: rgba(18, 34, 26, 0.96);
+  border: 1px solid rgba(201, 162, 39, 0.55);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+}
+.prop-pop-arrow {
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: rgba(18, 34, 26, 0.96);
+  border-right: 1px solid rgba(201, 162, 39, 0.55);
+  border-bottom: 1px solid rgba(201, 162, 39, 0.55);
+  transform: rotate(45deg);
+}
+.prop-pop.below {
+  transform: translate(-50%, 12px);
+}
+.prop-pop.below .prop-pop-arrow {
+  top: -7px;
+  bottom: auto;
+  border-right: none;
+  border-bottom: none;
+  border-left: 1px solid rgba(201, 162, 39, 0.55);
+  border-top: 1px solid rgba(201, 162, 39, 0.55);
+}
+.prop-pop-title {
+  text-align: center;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prop-pop-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+.prop-item {
+  text-align: center;
+  padding: 8px 2px 6px;
+  background: #1a2e24;
+  border-radius: 8px;
+  border: 1px solid rgba(201, 162, 39, 0.28);
+  color: var(--gold-soft);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.prop-item .pe {
+  display: block;
+  font-size: 20px;
+  margin-bottom: 2px;
+}
+
+.modal {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(0,0,0,.55);
+  display: flex; align-items: center; justify-content: center;
+}
+.modal-card {
+  width: 82%; background: #122a1e; border-radius: 14px;
+  border: 1px solid rgba(201,162,39,.4); padding: 18px 14px;
+}
+.modal-card h3 { margin: 0 0 12px; text-align: center; color: var(--gold); }
+.winner { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 14px; }
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(28px + var(--safe-bottom));
+  transform: translateX(-50%);
+  background: rgba(0,0,0,.78); color: #fff;
+  padding: 10px 14px; border-radius: 10px; font-size: 13px; z-index: 60;
+  max-width: 86%; text-align: center;
+}
+
+.ios-guide {
+  position: fixed; inset: 0; z-index: 70;
+  background: rgba(0,0,0,.55);
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.ios-guide-card {
+  width: 100%; max-width: 340px;
+  background: #122a1e;
+  border: 1px solid rgba(201,162,39,.4);
+  border-radius: 16px;
+  padding: 18px 16px;
+}
+.ios-guide-card h3 {
+  margin: 0 0 12px;
+  color: var(--gold);
+  font-size: 17px;
+  text-align: center;
+}
+.ios-guide-card ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+  color: #eee;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.ios-guide-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.ios-guide-btns .btn { width: 100%; }
+
+/* 主屏幕独立打开时自动沉浸一点 */
+@media all and (display-mode: standalone) {
+  .topbar { padding-top: max(10px, env(safe-area-inset-top, 0px)); }
+}
+
+/* ========== 横屏：比例与座位重排 ========== */
+@media (orientation: landscape) {
+  .table-view {
+    padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
+  }
+  .felt {
+    width: min(70vw, 780px);
+    max-height: calc(100dvh - 118px);
+    min-height: 200px;
+    aspect-ratio: 1.58 / 1;
+    border-radius: 48% / 50%;
+    margin: 2px auto;
+  }
+  body.immersive .felt {
+    max-height: calc(100dvh - 100px);
+  }
+  #seats {
+    padding: 9% 6% 11% 6%;
+  }
+  .seat {
+    width: 70px;
+  }
+  .seat .name { max-width: 70px; font-size: 9px; }
+  .seat .mic-tag { display: none; }
+  .av-wrap, .av, .empty-seat { width: 34px; height: 34px; }
+  .card { width: 26px; height: 38px; font-size: 9px; }
+  .card.mini { width: 18px; height: 26px; font-size: 7px; }
+  .pot { top: 36%; font-size: 13px; }
+  .board { top: 48%; }
+  .host-bar, .action-bar {
+    margin: 0 8px 4px;
+    padding: 6px 8px;
+  }
+  .host-btns .btn, .act-btns .btn {
+    min-height: 40px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+  .rank-float {
+    max-height: min(160px, 42dvh);
+    width: 140px;
+  }
+  .mic-status {
+    bottom: 96px;
+    max-height: 32px;
+    font-size: 10px;
+  }
+  .mic-fab { bottom: 96px; }
+  body.immersive .act-btns .btn {
+    min-height: 42px;
+    font-size: 14px;
+  }
+}
+
+body.landscape .table-stage {
+  padding: 0;
+}
+
+.prop-flight {
+  position: absolute; z-index: 20; width: 48px; height: 48px;
+  margin-left: -24px; margin-top: -24px; pointer-events: none;
+  transition: left .9s cubic-bezier(.22,.61,.36,1), top .9s cubic-bezier(.4,.1,.6,1);
+}
+.prop-ball {
+  width: 48px; height: 48px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: #F4D03F; font-size: 26px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.35);
+}
+.prop-flight.flying .prop-ball { animation: prop-throw .9s linear forwards; }
+.prop-flight.hit .prop-ball { opacity: 0; }
+.prop-burst {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+  font-size: 36px; animation: prop-pop .35s ease-out forwards;
+}
+@keyframes prop-throw {
+  0% { transform: translateY(0) scale(.7) rotate(0); }
+  40% { transform: translateY(-48px) scale(1.25) rotate(480deg); }
+  100% { transform: translateY(0) scale(1.15) rotate(1080deg); }
+}
+@keyframes prop-pop {
+  0% { opacity: 1; transform: translate(-50%,-50%) scale(.4); }
+  70% { opacity: 1; transform: translate(-50%,-50%) scale(1.4); }
+  100% { opacity: 0; transform: translate(-50%,-50%) scale(1.8); }
+}
+
+.mic-status {
+  position: fixed;
+  left: 10px;
+  right: 58px;
+  bottom: 148px;
+  z-index: 39;
+  display: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(10, 26, 18, .88);
+  border: 1px solid rgba(201,162,39,.28);
+  color: #E8D5A3;
+  font-size: 11px;
+  line-height: 1.35;
+  max-height: 40px;
+  overflow: hidden;
+}
+#table:not(.hidden) .mic-status:not(.hidden) { display: block; }
+.mic-fab {
+  position: fixed;
+  right: 12px;
+  bottom: 148px;
+  z-index: 40;
+  border: 1px solid rgba(201,162,39,.55);
+  background: rgba(18,36,28,.92);
+  color: #E8D5A3;
+  border-radius: 999px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+#table:not(.hidden) .mic-fab { display: inline-flex; }
+.mic-fab.on {
+  background: #C9A227;
+  color: #1a1200;
+  font-weight: 700;
+}
+.bot-name-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.bot-name-list button {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(201,162,39,.4);
+  background: rgba(0,0,0,.25);
+  color: #E8D5A3;
+  font-size: 15px;
+}
+.bot-name-list button:disabled {
+  opacity: .35;
+}
+.rm-bot {
+  margin-top: 2px;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(229,115,115,.6);
+  background: rgba(80,20,20,.55);
+  color: #ffcdd2;
+}
+.rank-chips.ok { color: #81C784; }
+.rank-chips.bad { color: #E57373; }
+
+  </style>
 </head>
 <body>
-  <div id="app">
+<div id="app">
     <!-- 大厅 -->
     <section id="lobby" class="view">
       <header class="hero">
@@ -32,14 +867,12 @@
         <label>头像</label>
         <div id="avatars" class="avatar-row"></div>
 
-        <label>房间号（加入 / 重连）</label>
+        <label>房间号</label>
         <input id="roomCode" maxlength="6" inputmode="numeric" placeholder="6 位房间号" />
 
         <div class="btn-col">
           <button id="btnCreate" class="btn gold">创建房间</button>
-          <button id="btnJoin" class="btn ok">加入房间（入座）</button>
-          <button id="btnSpectate" class="btn dark">观战房间</button>
-          <button id="btnLobbyReconnect" class="btn dark">断线重连</button>
+          <button id="btnJoin" class="btn ok">加入房间</button>
         </div>
 
         <button id="btnAdvanced" class="linkish" type="button">开房高级设置</button>
@@ -82,11 +915,11 @@
         </select>
         <div class="voice-actions">
           <button id="btnVoiceNext" class="btn dark mini" type="button">换一个</button>
-          <span id="voiceHint" class="muted small">手机若无系统中文包，会用音高区分声线；微信里请用 Safari/Chrome 打开</span>
+          <span id="voiceHint" class="muted small">支持系统播报；小米/华为/QQ等无系统语音时自动用网络播报。微信内置浏览器仍可能受限，可用系统浏览器打开</span>
         </div>
       </div>
 
-      <p class="tips">iPhone 请用 Safari 打开（微信内置浏览器常无语音）。点「添加到主屏幕」可像 App 一样全屏玩。</p>
+      <p class="tips">加入时自动：同名回座/顶号、牌局中观战、有空位则入座。iPhone 请用 Safari（微信内置浏览器常无语音）。</p>
       <button id="btnLobbyFs" class="btn ghost block-ish" type="button">⛶ 全屏 / 沉浸模式</button>
     </section>
 
@@ -99,7 +932,7 @@
         </div>
         <div class="top-actions">
           <button id="btnFs" class="icon-btn" type="button" title="全屏">⛶</button>
-          <button id="btnTableReconnect" class="icon-btn" type="button" title="手动重连">↻</button>
+          <button id="btnRebuy" class="icon-btn rebuy" type="button" title="补筹" disabled>💰</button>
           <button id="btnChat" class="icon-btn" type="button" title="聊天">💬</button>
           <button id="btnRank" class="icon-btn" type="button" title="积分榜">🏆</button>
           <button id="btnLeave" class="icon-btn" type="button" title="离开">✕</button>
@@ -139,12 +972,24 @@
           <button id="btnAddBot" class="btn dark">加机器人</button>
           <button id="btnReady" class="btn gold hidden">准备</button>
           <button id="btnStart" class="btn gold">开始游戏</button>
-          <button id="btnBroke" class="btn ok hidden">破产补给</button>
           <button id="btnSitDown" class="btn gold hidden">入座加入牌局</button>
         </div>
       </div>
 
+      <div id="micStatus" class="mic-status hidden"></div>
       <button id="btnMic" class="mic-fab" type="button" title="开麦/闭麦">🎤</button>
+
+      <div id="rebuyModal" class="modal hidden">
+        <div class="modal-card rebuy-card">
+          <h3>补筹</h3>
+          <p class="muted small">随时可补 · 每次 +100 筹码（娱乐用）</p>
+          <p id="rebuyHint" class="rebuy-hint">当前筹码 —</p>
+          <img class="rebuy-qr" src="/images/pay_qr.jpg" alt="收款二维码" width="168" height="168" />
+          <p class="muted small">扫码支付（展示收款码，无真实支付校验）</p>
+          <button id="btnRebuyConfirm" class="btn gold block" type="button">确认补筹 +100</button>
+          <button id="btnRebuyClose" class="btn dark block" type="button">关闭</button>
+        </div>
+      </div>
 
       <div id="botPickModal" class="modal hidden">
         <div class="modal-card">
@@ -198,6 +1043,20 @@
       </div>
     </div>
 
+    <div id="modalSessionEnd" class="modal hidden">
+      <div class="modal-card">
+        <h3>本局结束 · 排行榜</h3>
+        <p id="sessionEndHint" class="muted small" style="margin:0 0 8px;text-align:center"></p>
+        <div id="sessionRankBody"></div>
+        <div id="sessionVoteBody" class="muted small" style="margin:10px 0 6px"></div>
+        <p id="sessionVoteMismatch" class="hidden" style="color:#e57373;font-size:12px;text-align:center;font-weight:700;margin:6px 0">选择不一致，请统一选择（可改选）</p>
+        <p id="sessionRebuyHint" class="muted small" style="text-align:center;margin:4px 0 10px"></p>
+        <button id="btnSessionContinue" class="btn gold block" type="button">准备继续</button>
+        <button id="btnSessionNewGame" class="btn dark block" type="button" style="margin-top:8px">开新一局</button>
+        <button id="btnSessionClose" class="btn dark block hidden" type="button" style="margin-top:8px">关闭</button>
+      </div>
+    </div>
+
     <div id="toast" class="toast hidden"></div>
 
     <!-- iOS 全屏引导 -->
@@ -217,11 +1076,2518 @@
       </div>
     </div>
   </div>
-  <script src="./sfx.js?v=131"></script>
-  <script src="./voice.js?v=131"></script>
-  <script src="./voice_chat.js?v=131"></script>
-  <script src="./bot_names.js?v=131"></script>
-  <script src="./quick_chat.js?v=131"></script>
-  <script src="./app.js?v=131"></script>
+  <script id="pok-js">
+/* ===== sfx.js ===== */
+/** 音效：Web Audio 合成，单 HTML 无需外部 wav */
+const Sfx = (() => {
+  let enabled = true;
+  let ctx = null;
+
+  function ac() {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+    }
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx;
+  }
+
+  function tone(freq, dur, type, vol, when) {
+    const c = ac();
+    if (!c || !enabled) return;
+    const t0 = (when != null ? when : c.currentTime);
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = type || 'sine';
+    o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, vol || 0.12), t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g);
+    g.connect(c.destination);
+    o.start(t0);
+    o.stop(t0 + dur + 0.02);
+  }
+
+  function noise(dur, vol) {
+    const c = ac();
+    if (!c || !enabled) return;
+    const n = Math.floor(c.sampleRate * dur);
+    const buf = c.createBuffer(1, n, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const src = c.createBufferSource();
+    const g = c.createGain();
+    src.buffer = buf;
+    g.gain.value = vol || 0.08;
+    src.connect(g);
+    g.connect(c.destination);
+    src.start();
+  }
+
+  function play(name) {
+    if (!enabled) return;
+    try {
+      switch (name) {
+        case 'click': tone(880, 0.06, 'square', 0.06); break;
+        case 'fold': tone(220, 0.18, 'triangle', 0.1); break;
+        case 'check': tone(520, 0.08, 'sine', 0.08); break;
+        case 'call': tone(440, 0.1, 'sine', 0.09); tone(660, 0.1, 'sine', 0.07, (ac()?.currentTime || 0) + 0.08); break;
+        case 'raise': tone(600, 0.08, 'square', 0.07); tone(900, 0.12, 'square', 0.06, (ac()?.currentTime || 0) + 0.07); break;
+        case 'allin': tone(300, 0.15, 'sawtooth', 0.08); tone(500, 0.2, 'sawtooth', 0.07, (ac()?.currentTime || 0) + 0.1); break;
+        case 'deal': noise(0.05, 0.05); break;
+        case 'chip': tone(700, 0.05, 'triangle', 0.07); break;
+        case 'win': tone(523, 0.12, 'sine', 0.1); tone(659, 0.12, 'sine', 0.09, (ac()?.currentTime || 0) + 0.12); tone(784, 0.18, 'sine', 0.08, (ac()?.currentTime || 0) + 0.24); break;
+        case 'your_turn': tone(880, 0.1, 'sine', 0.1); tone(880, 0.1, 'sine', 0.08, (ac()?.currentTime || 0) + 0.16); break;
+        case 'join': tone(400, 0.1, 'sine', 0.08); tone(600, 0.12, 'sine', 0.07, (ac()?.currentTime || 0) + 0.1); break;
+        case 'chat': tone(1000, 0.05, 'sine', 0.05); break;
+        case 'prop_throw': noise(0.08, 0.06); break;
+        case 'prop_hit': tone(160, 0.15, 'square', 0.08); break;
+        case 'prop_nice': tone(740, 0.1, 'sine', 0.08); tone(990, 0.12, 'sine', 0.07, (ac()?.currentTime || 0) + 0.1); break;
+        default: break;
+      }
+    } catch (_) {}
+  }
+
+  function action(act) {
+    switch (act) {
+      case 'fold': play('fold'); break;
+      case 'check': play('check'); break;
+      case 'call': play('call'); break;
+      case 'raise': play('raise'); break;
+      case 'all_in': play('allin'); break;
+      case 'blind': play('chip'); break;
+      default: break;
+    }
+  }
+
+  function prop(propId) {
+    play('prop_throw');
+    setTimeout(() => {
+      if (propId === 'flower' || propId === 'clap' || propId === 'beer') play('prop_nice');
+      else play('prop_hit');
+    }, 350);
+  }
+
+  return {
+    get enabled() { return enabled; },
+    set enabled(v) { enabled = !!v; },
+    play,
+    click: () => play('click'),
+    fold: () => play('fold'),
+    check: () => play('check'),
+    call: () => play('call'),
+    raise: () => play('raise'),
+    allIn: () => play('allin'),
+    deal: () => play('deal'),
+    chip: () => play('chip'),
+    win: () => play('win'),
+    yourTurn: () => play('your_turn'),
+    join: () => play('join'),
+    chat: () => play('chat'),
+    action,
+    prop,
+    preload() { ac(); },
+    unlock() { ac(); },
+  };
+})();
+
+window.Sfx = Sfx;
+
+/* ===== voice.js ===== */
+/** 中文语音口播：系统 TTS 优先，失败则用云端音频（兼容小米/华为/QQ 等国产浏览器） */
+const Voice = (() => {
+  let enabled = true;
+  let last = '';
+  /** @type {SpeechSynthesisVoice|null} */
+  let current = null;
+  /** @type {object|null} */
+  let profile = null;
+  /** @type {Array<object>} */
+  let cachedProfiles = [];
+  /** @type {'auto'|'native'|'cloud'} */
+  let engine = 'auto';
+  let audioEl = null;
+  let audioUnlocked = false;
+  /** @type {Promise<void>} */
+  let playChain = Promise.resolve();
+
+  const KNOWN = [
+    [/ting-?ting|婷婷/i, '婷婷（女声）', 'female'],
+    [/mei-?jia|美嘉/i, '美嘉（女声）', 'female'],
+    [/sin-?ji|善怡/i, '善怡（女声）', 'female'],
+    [/tian-?tian|甜甜/i, '甜甜（女声）', 'female'],
+    [/xiao.?xiao|晓晓/i, '晓晓（女声）', 'female'],
+    [/xiao.?yi|晓伊/i, '晓伊（女声）', 'female'],
+    [/yunxi|云希/i, '云希（男声）', 'male'],
+    [/yunyang|云扬/i, '云扬（男声）', 'male'],
+    [/yunjian|云健/i, '云健（男声）', 'male'],
+    [/kangkang|康康/i, '康康（男声）', 'male'],
+    [/female|woman|女/i, null, 'female'],
+    [/male|man|男/i, null, 'male'],
+  ];
+
+  /** 手机浏览器常拿不到 getVoices，仍保证下拉可选并可朗读 */
+  const FALLBACKS = [
+    { key: 'zh_f_0', label: '女声1', gender: 'female', pitch: 1.12, rate: 0.95, per: 0 },
+    { key: 'zh_f_1', label: '女声2', gender: 'female', pitch: 1.25, rate: 0.98, per: 4 },
+    { key: 'zh_f_2', label: '女声3（软）', gender: 'female', pitch: 1.18, rate: 0.9, per: 0 },
+    { key: 'zh_m_0', label: '男声1', gender: 'male', pitch: 0.88, rate: 0.95, per: 1 },
+    { key: 'zh_m_1', label: '男声2', gender: 'male', pitch: 0.75, rate: 0.92, per: 3 },
+    { key: 'zh_m_2', label: '男声3（沉）', gender: 'male', pitch: 0.68, rate: 0.9, per: 1 },
+  ];
+
+  function hasNativeTts() {
+    try {
+      return !!(window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function storageKey() { return 'pok_tts_voice_v2'; }
+  function loadSaved() {
+    try { return JSON.parse(localStorage.getItem(storageKey()) || 'null'); } catch (_) { return null; }
+  }
+  function saveProfile(p) {
+    try {
+      localStorage.setItem(storageKey(), JSON.stringify({
+        key: p.key, uri: p.uri, gender: p.gender, pitch: p.pitch, rate: p.rate, per: p.per,
+      }));
+    } catch (_) {}
+  }
+
+  function voiceUri(v) {
+    if (!v) return '';
+    return `${v.voiceURI || v.name}||${v.lang}`;
+  }
+
+  function detectGender(v) {
+    const s = `${v.name || ''} ${v.voiceURI || ''}`;
+    for (const [re, , g] of KNOWN) {
+      if (re.test(s) && g) return g;
+    }
+    return 'unknown';
+  }
+
+  function zhLabel(v, index, genderBucketIndex) {
+    const s = `${v.name || ''} ${v.voiceURI || ''}`;
+    for (const [re, label] of KNOWN) {
+      if (label && re.test(s)) return label;
+    }
+    const g = detectGender(v);
+    if (g === 'female') return `女声${genderBucketIndex.f}`;
+    if (g === 'male') return `男声${genderBucketIndex.m}`;
+    return `中文声线${index + 1}`;
+  }
+
+  function listSystemVoices() {
+    if (!hasNativeTts()) return [];
+    try {
+      return speechSynthesis.getVoices() || [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function listZhVoices() {
+    const all = listSystemVoices();
+    const zh = all.filter((v) =>
+      /zh|cmn|yue/i.test(v.lang || '')
+      || /chinese|中国|香港|台湾|粤|晓|云|婷|美嘉/i.test(v.name || ''));
+    return (zh.length ? zh : all).slice().sort((a, b) => {
+      const as = (/zh[-_]?CN/i.test(a.lang) ? 0 : 1);
+      const bs = (/zh[-_]?CN/i.test(b.lang) ? 0 : 1);
+      if (as !== bs) return as - bs;
+      return (a.name || '').localeCompare(b.name || '', 'zh');
+    });
+  }
+
+  function buildFallbackProfiles() {
+    return FALLBACKS.map((f) => ({
+      voice: null,
+      uri: `fallback||${f.key}`,
+      key: f.key,
+      gender: f.gender,
+      label: f.label,
+      name: f.label,
+      locale: 'zh-CN',
+      id: f.key,
+      pitch: f.pitch,
+      rate: f.rate,
+      per: f.per,
+      fallback: true,
+    }));
+  }
+
+  function buildProfiles() {
+    const list = listZhVoices();
+    if (!list.length) {
+      cachedProfiles = buildFallbackProfiles();
+      return cachedProfiles;
+    }
+    const counters = { f: 0, m: 0, u: 0 };
+    const sys = list.map((v, i) => {
+      const gender = detectGender(v);
+      let n;
+      if (gender === 'female') { counters.f += 1; n = { f: counters.f, m: counters.m }; }
+      else if (gender === 'male') { counters.m += 1; n = { f: counters.f, m: counters.m }; }
+      else { counters.u += 1; n = { f: counters.f, m: counters.m }; }
+      const key = gender === 'female'
+        ? `zh_f_${counters.f - 1}`
+        : gender === 'male'
+          ? `zh_m_${counters.m - 1}`
+          : `zh_u_${counters.u - 1}`;
+      const fb = FALLBACKS.find((x) => x.key === key) || FALLBACKS[0];
+      return {
+        voice: v,
+        uri: voiceUri(v),
+        key,
+        gender,
+        label: zhLabel(v, i, n),
+        name: v.name,
+        locale: v.lang || 'zh-CN',
+        id: v.voiceURI || '',
+        pitch: gender === 'male' ? 0.9 : 1.08,
+        rate: 0.95,
+        per: fb.per,
+        fallback: false,
+      };
+    });
+    cachedProfiles = sys.length >= 2 ? sys : sys.concat(buildFallbackProfiles());
+    return cachedProfiles;
+  }
+
+  function applySavedOrDefault() {
+    const profiles = buildProfiles();
+    if (!profiles.length) {
+      current = null;
+      profile = null;
+      return;
+    }
+    const saved = loadSaved();
+    let hit = null;
+    if (saved) {
+      hit = profiles.find((p) => p.key === saved.key || p.uri === saved.uri) || null;
+    }
+    if (!hit) {
+      hit = profiles.find((p) => /婷婷|美嘉|晓晓|女声1/.test(p.label))
+        || profiles.find((p) => p.gender === 'female')
+        || profiles[0];
+    }
+    current = hit.voice;
+    profile = {
+      key: hit.key,
+      name: hit.name,
+      locale: hit.locale,
+      id: hit.id,
+      gender: hit.gender,
+      pitch: hit.pitch,
+      rate: hit.rate,
+      uri: hit.uri,
+      per: hit.per != null ? hit.per : 0,
+    };
+    saveProfile(hit);
+  }
+
+  function getVoicesForUi() {
+    const profiles = buildProfiles();
+    const curKey = profile && profile.key;
+    const curUri = profile && profile.uri;
+    return profiles.map((p) => ({
+      uri: p.uri,
+      key: p.key,
+      name: p.name,
+      lang: p.locale,
+      gender: p.gender,
+      label: p.label,
+      selected: !!(curKey && p.key === curKey) || !!(curUri && p.uri === curUri),
+    }));
+  }
+
+  function setVoiceByUri(uri) {
+    const hit = buildProfiles().find((p) => p.uri === uri || p.key === uri);
+    if (!hit) return false;
+    current = hit.voice;
+    profile = {
+      key: hit.key, name: hit.name, locale: hit.locale, id: hit.id,
+      gender: hit.gender, pitch: hit.pitch, rate: hit.rate, uri: hit.uri,
+      per: hit.per != null ? hit.per : 0,
+    };
+    saveProfile(hit);
+    return true;
+  }
+
+  function cycleNext() {
+    const list = getVoicesForUi();
+    if (!list.length) return null;
+    const idx = list.findIndex((v) => v.selected);
+    const next = list[(idx + 1) % list.length];
+    setVoiceByUri(next.uri);
+    return next;
+  }
+
+  function getChatVoice() {
+    if (!profile) applySavedOrDefault();
+    if (!profile) return undefined;
+    return {
+      key: profile.key,
+      name: profile.name,
+      locale: profile.locale || 'zh-CN',
+      id: profile.id,
+      gender: profile.gender,
+    };
+  }
+
+  function resolveProfile(meta) {
+    const profiles = buildProfiles();
+    if (!profiles.length) return null;
+    if (!meta) return profiles.find((p) => profile && p.key === profile.key) || profiles[0];
+    if (meta.key) {
+      const byKey = profiles.find((p) => p.key === meta.key);
+      if (byKey) return byKey;
+    }
+    if (meta.id) {
+      const byId = profiles.find((p) => p.id === meta.id || (p.uri && p.uri.includes(meta.id)));
+      if (byId) return byId;
+    }
+    if (meta.name) {
+      const byName = profiles.find((p) => p.name === meta.name || p.label === meta.name);
+      if (byName) return byName;
+    }
+    if (meta.gender === 'female' || meta.gender === 'male') {
+      const byG = profiles.find((p) => p.gender === meta.gender);
+      if (byG) return byG;
+    }
+    return profiles.find((p) => profile && p.key === profile.key) || profiles[0];
+  }
+
+  function ensureAudio() {
+    if (!audioEl) {
+      audioEl = new Audio();
+      audioEl.preload = 'auto';
+      audioEl.setAttribute('playsinline', 'true');
+      audioEl.setAttribute('webkit-playsinline', 'true');
+    }
+    return audioEl;
+  }
+
+  function unlock() {
+    // 解锁系统 TTS
+    if (hasNativeTts()) {
+      try {
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(' ');
+        u.lang = 'zh-CN';
+        u.volume = 0;
+        speechSynthesis.speak(u);
+        speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    // 解锁 HTMLAudio（国产浏览器播云端 TTS 必需）
+    try {
+      const a = ensureAudio();
+      a.muted = true;
+      a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
+      const p = a.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          a.pause();
+          a.muted = false;
+          audioUnlocked = true;
+        }).catch(() => {
+          a.muted = false;
+        });
+      } else {
+        a.muted = false;
+        audioUnlocked = true;
+      }
+    } catch (_) {}
+  }
+
+  function spdFromRate(rate) {
+    const r = Number(rate) || 0.95;
+    // 百度 spd 0-15，常用 3-7
+    return Math.max(1, Math.min(9, Math.round(3 + (1.2 - r) * 8)));
+  }
+
+  function ttsHostBase() {
+    // 与牌局同一服务器，避免跨域/热链拦截
+    try {
+      if (location.protocol.startsWith('http') && location.hostname && location.hostname !== 'localhost') {
+        return `${location.protocol}//${location.host}`;
+      }
+    } catch (_) {}
+    return 'http://81.69.249.166:8080';
+  }
+
+  function cloudUrls(text, per, rate) {
+    const t = String(text || '').slice(0, 80);
+    const q = encodeURIComponent(t);
+    const spd = spdFromRate(rate);
+    const speaker = per == null ? 0 : per;
+    const base = ttsHostBase();
+    return [
+      // 自家服务器中转（小米/华为/QQ 最稳）
+      `${base}/tts?text=${q}&per=${speaker}&spd=${spd}`,
+      // 直连兜底
+      `https://tts.baidu.com/text2audio?lan=zh&ie=UTF-8&spd=${spd}&per=${speaker}&source=web&text=${q}`,
+      `https://dict.youdao.com/dictvoice?audio=${q}&le=zh`,
+    ];
+  }
+
+  function mixTtsVolume() {
+    const vc = window.VoiceChat;
+    // 开麦中 / 有人说话 / 正在收听开麦 → 口播压小，开麦更大声
+    const busy = !!(vc?.isOn?.()
+      || vc?.isMixing?.()
+      || vc?.hasIncoming?.()
+      || ((vc?.speakingSeats?.() || []).length > 0));
+    return busy ? 0.38 : 1;
+  }
+
+  function playUrl(url, vol) {
+    return new Promise((resolve, reject) => {
+      const a = ensureAudio();
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        a.onended = null;
+        a.onerror = null;
+        a.oncanplaythrough = null;
+        if (ok) resolve();
+        else reject(new Error('audio fail'));
+      };
+      try { a.pause(); } catch (_) {}
+      a.muted = false;
+      a.volume = typeof vol === 'number' ? vol : 1;
+      a.src = url;
+      a.onended = () => finish(true);
+      a.onerror = () => finish(false);
+      const p = a.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          audioUnlocked = true;
+        }).catch(() => finish(false));
+      }
+      // 过短句兜底
+      setTimeout(() => {
+        if (!done && a.readyState >= 2 && !a.paused) {
+          /* still playing */
+        } else if (!done && a.ended) finish(true);
+      }, 80);
+      setTimeout(() => {
+        if (!done) finish(a.currentTime > 0 || !a.paused);
+      }, 8000);
+    });
+  }
+
+  async function speakCloud(text, opts) {
+    const p = (opts && opts.profile) || profile;
+    const per = (opts && opts.per != null)
+      ? opts.per
+      : (p && p.per != null ? p.per : ((p && p.gender === 'male') ? 1 : 0));
+    const rate = (opts && opts.rate) || (p && p.rate) || 0.95;
+    const vol = (opts && typeof opts.volume === 'number') ? opts.volume : mixTtsVolume();
+    const urls = cloudUrls(text, per, rate);
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        await playUrl(url, vol);
+        engine = 'cloud';
+        return true;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    try { console.warn('cloud tts failed', lastErr); } catch (_) {}
+    return false;
+  }
+
+  function speakNative(text, opts) {
+    return new Promise((resolve) => {
+      if (!hasNativeTts()) {
+        resolve(false);
+        return;
+      }
+      try {
+        if (!listSystemVoices().length) {
+          try { speechSynthesis.getVoices(); } catch (_) {}
+        }
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        const p = (opts && opts.profile) || null;
+        const v = (opts && opts.voice) || (p && p.voice) || current;
+        u.lang = (v && v.lang) || (p && p.locale) || (opts && opts.locale) || 'zh-CN';
+        u.rate = (opts && opts.rate) || (p && p.rate) || (profile && profile.rate) || 0.95;
+        u.pitch = (opts && opts.pitch) || (p && p.pitch) || (profile && profile.pitch) || 1.05;
+        u.volume = (opts && typeof opts.volume === 'number') ? opts.volume : mixTtsVolume();
+        if (v) u.voice = v;
+        let started = false;
+        let settled = false;
+        const done = (ok) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
+        u.onstart = () => { started = true; };
+        u.onend = () => { engine = 'native'; done(true); };
+        u.onerror = () => done(false);
+        speechSynthesis.speak(u);
+        // 国产壳浏览器常“假支持”：有 API 但不发声
+        setTimeout(() => {
+          if (!started) {
+            try { speechSynthesis.cancel(); } catch (_) {}
+            done(false);
+          }
+        }, 900);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+
+  function speak(text, force, opts) {
+    if (!enabled || !text) return;
+    if (!force && last === text) return;
+    last = text;
+    if (!profile) applySavedOrDefault();
+
+    playChain = playChain.then(async () => {
+      const vc = window.VoiceChat;
+      const nextOpts = Object.assign({}, opts || {}, { volume: mixTtsVolume() });
+      try {
+        // 标记混音：开麦保持大音量，口播用较小 volume
+        if (typeof vc?.duckPlayback === 'function') vc.duckPlayback();
+        else if (typeof vc?.holdPlayback === 'function') vc.holdPlayback();
+        nextOpts.volume = mixTtsVolume();
+        if (engine === 'cloud' || !hasNativeTts()) {
+          await speakCloud(text, nextOpts);
+          return;
+        }
+        const ok = await speakNative(text, nextOpts);
+        if (!ok) {
+          engine = 'cloud';
+          await speakCloud(text, nextOpts);
+        }
+      } finally {
+        if (typeof vc?.unduckPlayback === 'function') vc.unduckPlayback();
+        else if (typeof vc?.releasePlayback === 'function') vc.releasePlayback();
+      }
+    }).catch(() => {});
+  }
+
+  function speakAs(text, meta) {
+    const p = resolveProfile(meta);
+    speak(text, true, { profile: p, voice: p && p.voice, locale: meta && meta.locale });
+  }
+
+  function speakAllIn(who) {
+    const text = who ? `${who}，ALL IN！` : 'ALL IN！';
+    speak(text, true, { rate: 1.05, pitch: 1.35 });
+  }
+
+  function action(a, name) {
+    const who = name || '';
+    switch (a) {
+      case 'fold': speak(who ? `${who}，弃牌` : '弃牌'); break;
+      case 'check': speak(who ? `${who}，过牌` : '过牌'); break;
+      case 'call': speak(who ? `${who}，跟注` : '跟注'); break;
+      case 'raise': speak(who ? `${who}，加注` : '加注'); break;
+      case 'all_in': speakAllIn(who); break;
+      default: break;
+    }
+  }
+
+  function preview() {
+    unlock();
+    speak('轮到你了。跟注。加注。', true);
+  }
+
+  function refreshVoices() {
+    buildProfiles();
+    applySavedOrDefault();
+  }
+
+  function supportHint() {
+    if (hasNativeTts() && engine !== 'cloud') {
+      return '可用系统播报；若无声会自动改用网络语音';
+    }
+    return '当前浏览器用网络语音播报（小米/华为/QQ 等可用）';
+  }
+
+  function boot() {
+    cachedProfiles = buildFallbackProfiles();
+    applySavedOrDefault();
+    if (!hasNativeTts()) engine = 'cloud';
+    else refreshVoices();
+    const onVoices = () => {
+      refreshVoices();
+      try {
+        if (typeof window.__pokOnVoicesReady === 'function') window.__pokOnVoicesReady();
+      } catch (_) {}
+    };
+    if (hasNativeTts()) {
+      try { speechSynthesis.onvoiceschanged = onVoices; } catch (_) {}
+      [0, 200, 600, 1500, 3000, 6000].forEach((ms) => setTimeout(onVoices, ms));
+    } else {
+      setTimeout(onVoices, 0);
+    }
+    const once = () => {
+      unlock();
+      onVoices();
+      document.removeEventListener('touchstart', once, true);
+      document.removeEventListener('click', once, true);
+    };
+    document.addEventListener('touchstart', once, true);
+    document.addEventListener('click', once, true);
+  }
+
+  boot();
+
+  return {
+    get enabled() { return enabled; },
+    set enabled(v) { enabled = !!v; },
+    get engine() { return engine; },
+    get currentLabel() {
+      const ui = getVoicesForUi().find((v) => v.selected);
+      return ui ? ui.label : '女声1';
+    },
+    getVoicesForUi,
+    setVoiceByUri,
+    cycleNext,
+    getChatVoice,
+    speakAs,
+    preview,
+    unlock,
+    refreshVoices,
+    supportHint,
+    hasNativeTts,
+    speak,
+    action,
+    yourTurn: () => speak('轮到你了', true),
+    win: (name) => speak(`${name}，获胜`, true),
+    prop: (from, label) => speak(`${from} 丢出${label}`, true),
+    startGame: () => speak('游戏开始', true),
+    pleaseReady: () => speak('请准备', true),
+  };
+})();
+
+window.Voice = Voice;
+
+/* ===== voice_chat.js ===== */
+/** 房间语音开麦：完整分片经 WebSocket 转发；与口播可同时播放（口播时开麦声压低） */
+const VoiceChat = (() => {
+  let micOn = false;
+  let mediaStream = null;
+  let recorder = null;
+  let sendFn = null;
+  let chunkTimer = null;
+  let flushBusy = false;
+  let mixCount = 0;
+  const VOL_NORMAL = 1.0;
+  const VOL_WITH_TTS = 1.0;
+  /** @type {Set<number>} */
+  const speaking = new Set();
+  let audioEl = null;
+  let playBusy = false;
+  let playPrimed = false;
+  let jitterTimer = null;
+  /** @type {Array<{data:string,mime:string}>} */
+  const playQ = [];
+
+  /** 分片时长（不含尾音垫） */
+  const CHUNK_MS = 1200;
+  /** 切段/闭麦前多录一段，避免末字被编码器 stop 吃掉 */
+  const TRAIL_MS = 320;
+  const BITRATE = 48000;
+  const MIN_BYTES = 400;
+  const MAX_BYTES = 120000;
+  const PLAY_TIMEOUT_MS = 2800;
+  const JITTER_CHUNKS = 2;
+  const JITTER_WAIT_MS = 380;
+
+  function setSender(fn) { sendFn = fn; }
+  function isOn() { return micOn; }
+  function speakingSeats() { return [...speaking]; }
+  function currentVol() { return mixCount > 0 ? VOL_WITH_TTS : VOL_NORMAL; }
+  function isMixing() { return mixCount > 0; }
+  function hasIncoming() { return playBusy || playQ.length > 0; }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function onMicState(seat, on) {
+    if (seat == null || seat < 0) return;
+    if (on) speaking.add(seat);
+    else speaking.delete(seat);
+  }
+
+  function syncSpeaking(seats) {
+    speaking.clear();
+    (seats || []).forEach((s) => {
+      if (s && s.micOn) speaking.add(s.seat);
+    });
+  }
+
+  function pickMime() {
+    const types = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/ogg;codecs=opus',
+      'audio/mp4',
+    ];
+    for (const t of types) {
+      if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) return t;
+    }
+    return '';
+  }
+
+  function startRecorder() {
+    if (!mediaStream || !micOn) return;
+    const mime = pickMime();
+    recorder = mime
+      ? new MediaRecorder(mediaStream, {
+        mimeType: mime,
+        audioBitsPerSecond: BITRATE,
+      })
+      : new MediaRecorder(mediaStream);
+    const useMime = recorder.mimeType || mime || 'audio/webm';
+    recorder.ondataavailable = async (ev) => {
+      if (!ev.data || !ev.data.size || !sendFn) return;
+      if (ev.data.size < MIN_BYTES || ev.data.size > MAX_BYTES) return;
+      try {
+        const buf = await ev.data.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        sendFn({ type: 'voice_chunk', data: btoa(bin), mime: useMime });
+      } catch (_) {}
+    };
+    recorder.start();
+  }
+
+  function armChunkTimer() {
+    if (chunkTimer) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
+    }
+    if (!micOn) return;
+    chunkTimer = setTimeout(() => { flushChunk(false); }, CHUNK_MS);
+  }
+
+  /** 口播开始：开麦音量保持偏大，标记混音中 */
+  function duckPlayback() {
+    mixCount += 1;
+    try { if (audioEl) audioEl.volume = VOL_WITH_TTS; } catch (_) {}
+  }
+
+  function unduckPlayback() {
+    mixCount = Math.max(0, mixCount - 1);
+    try { if (audioEl) audioEl.volume = currentVol(); } catch (_) {}
+  }
+
+  function holdPlayback() { duckPlayback(); }
+  function releasePlayback() { unduckPlayback(); }
+  function holdCapture() {}
+  function releaseCapture() {}
+
+  /**
+   * @param {boolean} finalChunk 闭麦时 true：录完尾音发送最后一片，不再重启
+   */
+  async function flushChunk(finalChunk) {
+    if (flushBusy || !recorder) return;
+    if (!finalChunk && !micOn) return;
+    if (recorder.state !== 'recording') return;
+    flushBusy = true;
+    if (chunkTimer) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
+    }
+    try {
+      // 尾音垫：切段前再录一小段
+      await sleep(TRAIL_MS);
+      if (!finalChunk && !micOn) return;
+      if (!recorder || recorder.state !== 'recording') return;
+
+      // 尽量把编码器缓冲刷出来
+      try {
+        if (typeof recorder.requestData === 'function') recorder.requestData();
+      } catch (_) {}
+      await sleep(40);
+
+      const rec = recorder;
+      const done = new Promise((resolve) => {
+        const prev = rec.onstop;
+        rec.onstop = () => {
+          try { if (typeof prev === 'function') prev(); } catch (_) {}
+          resolve();
+        };
+      });
+      rec.stop();
+      await done;
+
+      // 尽快开下一段，缩短边界空洞
+      if (!finalChunk && micOn) {
+        startRecorder();
+        armChunkTimer();
+      }
+    } catch (_) {
+      if (!finalChunk && micOn) {
+        try {
+          startRecorder();
+          armChunkTimer();
+        } catch (__) {}
+      }
+    } finally {
+      flushBusy = false;
+    }
+  }
+
+  async function start() {
+    if (micOn) return true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('当前浏览器不支持麦克风');
+    }
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+      video: false,
+    });
+    micOn = true;
+    startRecorder();
+    armChunkTimer();
+    sendFn && sendFn({ type: 'mic', on: true });
+    return true;
+  }
+
+  async function stop() {
+    if (chunkTimer) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
+    }
+    if (micOn && recorder && recorder.state === 'recording') {
+      try {
+        await flushChunk(true);
+      } catch (_) {}
+    }
+    micOn = false;
+    try {
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+    } catch (_) {}
+    recorder = null;
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((t) => t.stop());
+      mediaStream = null;
+    }
+    sendFn && sendFn({ type: 'mic', on: false });
+  }
+
+  async function toggle() {
+    if (micOn) {
+      await stop();
+      return false;
+    }
+    await start();
+    return true;
+  }
+
+  function kickPlay() {
+    if (playBusy || !playQ.length) return;
+    if (playPrimed || playQ.length >= JITTER_CHUNKS) {
+      if (jitterTimer) {
+        clearTimeout(jitterTimer);
+        jitterTimer = null;
+      }
+      drainPlay();
+      return;
+    }
+    if (jitterTimer) return;
+    jitterTimer = setTimeout(() => {
+      jitterTimer = null;
+      if (!playBusy && playQ.length) drainPlay();
+    }, JITTER_WAIT_MS);
+  }
+
+  function playChunk(data, mime) {
+    if (!data) return;
+    playQ.push({ data, mime: mime || 'audio/webm' });
+    if (playQ.length > 10) playQ.splice(0, playQ.length - 10);
+    kickPlay();
+  }
+
+  function waitEnded(el, maxMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        el.removeEventListener('ended', finish);
+        el.removeEventListener('error', finish);
+        resolve();
+      };
+      el.addEventListener('ended', finish);
+      el.addEventListener('error', finish);
+      setTimeout(finish, maxMs);
+    });
+  }
+
+  async function drainPlay() {
+    if (playBusy) return;
+    playBusy = true;
+    playPrimed = true;
+    try {
+      while (playQ.length) {
+        const item = playQ.shift();
+        try {
+          const bin = atob(item.data);
+          if (bin.length < MIN_BYTES) continue;
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const blob = new Blob([bytes], { type: item.mime });
+          const url = URL.createObjectURL(blob);
+          if (!audioEl) audioEl = new Audio();
+          audioEl.src = url;
+          audioEl.volume = currentVol();
+          await audioEl.play().catch(() => {});
+          await waitEnded(audioEl, PLAY_TIMEOUT_MS);
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        } catch (_) {}
+      }
+    } finally {
+      playBusy = false;
+      if (!playQ.length) playPrimed = false;
+      else drainPlay();
+    }
+  }
+
+  return {
+    setSender, isOn, toggle, start, stop, playChunk,
+    onMicState, speakingSeats, syncSpeaking,
+    duckPlayback, unduckPlayback, isMixing, hasIncoming,
+    holdPlayback, releasePlayback, holdCapture, releaseCapture,
+  };
+})();
+
+window.VoiceChat = VoiceChat;
+
+/* ===== bot_names.js ===== */
+/** 与服务端 BOT_NAME_POOL 保持一致 */
+window.BOT_NAME_POOL = [
+  '灿哥',
+  '垃圾东',
+  '垃圾扬',
+  '垃圾条',
+  '资本家',
+];
+
+/* ===== quick_chat.js ===== */
+/** 斗地主风格快捷语（有趣向） */
+const QUICK_CHATS = [
+  '快点儿，我等到花儿也谢了',
+  '不要走，决战到天亮',
+  '你的牌打得太好了',
+  '嘿嘿，没想到吧',
+  '同桌的朋友们好',
+  '不好意思，刚接了个电话',
+  '给我个机会',
+  '我是菜鸟，手下留情',
+  '和你合作真是太愉快了',
+  '再见了，我会想着你的',
+  '来啊，互相伤害啊',
+  '这牌也太霉了吧',
+  '稳住，我们能赢',
+  '你敢跟我就敢加',
+  '看我表演全场',
+  '别急，让我想想',
+  '兄弟们，冲鸭',
+  '我先撤了，你们继续嗨',
+];
+
+window.QUICK_CHATS = QUICK_CHATS;
+
+/* ===== app.js ===== */
+(() => {
+  const FALLBACK_HOST = '81.69.249.166:8080';
+  const AVATAR_COLORS = [
+    '#2E7D32', '#1565C0', '#6A1B9A', '#C62828',
+    '#EF6C00', '#00838F', '#4527A0', '#558B2F',
+    '#AD1457', '#37474F', '#5D4037', '#00695C',
+  ];
+  const PROP_OPTIONS = [
+    { id: 'egg', emoji: '🥚', label: '🥚 臭鸡蛋', color: '#F4D03F' },
+    { id: 'tomato', emoji: '🍅', label: '🍅 番茄', color: '#E53935' },
+    { id: 'flower', emoji: '🌸', label: '🌸 鲜花', color: '#EC407A' },
+    { id: 'clap', emoji: '👏', label: '👏 鼓掌', color: '#FFB74D' },
+    { id: 'beer', emoji: '🍺', label: '🍺 干杯', color: '#FFCA28' },
+    { id: 'brick', emoji: '🧱', label: '🧱 板砖', color: '#8D6E63' },
+  ];
+  /** 竖屏：座位略向内收，避免顶部玩家被椭圆裁切 */
+  const SEAT_LAYOUT_PORTRAIT = [
+    { left: 50, top: 80 },
+    { left: 13, top: 62 },
+    { left: 13, top: 30 },
+    { left: 50, top: 16 },
+    { left: 87, top: 30 },
+    { left: 87, top: 62 },
+  ];
+  /** 横屏：左右拉开，上下留边 */
+  const SEAT_LAYOUT_LANDSCAPE = [
+    { left: 50, top: 84 },
+    { left: 10, top: 58 },
+    { left: 16, top: 24 },
+    { left: 50, top: 12 },
+    { left: 84, top: 24 },
+    { left: 90, top: 58 },
+  ];
+
+  function isLandscape() {
+    try {
+      return window.matchMedia('(orientation: landscape)').matches
+        || window.innerWidth > window.innerHeight;
+    } catch (_) {
+      return window.innerWidth > window.innerHeight;
+    }
+  }
+
+  function seatLayout() {
+    return isLandscape() ? SEAT_LAYOUT_LANDSCAPE : SEAT_LAYOUT_PORTRAIT;
+  }
+
+  function resolveHost() {
+    if (location.protocol.startsWith('http') && location.hostname && location.hostname !== 'localhost') {
+      return location.host;
+    }
+    return FALLBACK_HOST;
+  }
+
+  function wsUrl(host) {
+    const h = (host || resolveHost()).replace(/\/$/, '');
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (h.startsWith('ws://') || h.startsWith('wss://')) {
+      return h.endsWith('/ws') ? h : `${h.replace(/\/$/, '')}/ws`;
+    }
+    return `${proto}//${h}/ws`;
+  }
+
+  function httpBase() {
+    const h = resolveHost().replace(/^wss?:\/\//, '').replace(/\/ws\/?$/, '');
+    return `http://${h}`;
+  }
+
+  function avatarUrl(path) {
+    if (!path) return '';
+    if (path.startsWith('http')) return path;
+    return `${httpBase()}${path}`;
+  }
+
+  function phaseLabel(phase) {
+    return ({
+      waiting: '等待中', hand_over: '局间', preflop: '翻前', flop: '翻牌',
+      turn: '转牌', river: '河牌', showdown: '摊牌',
+    })[phase] || phase || '';
+  }
+
+  function actionLabel(a) {
+    return ({ fold: '弃', check: '过', call: '跟', raise: '加', all_in: 'ALLIN', blind: '盲' })[a] || a || '';
+  }
+
+  function cardHtml(c, mini) {
+    if (!c) return '';
+    const label = ({ T: '10', J: 'J', Q: 'Q', K: 'K', A: 'A' })[c.rank] || c.rank;
+    const symbol = ({ s: '♠', h: '♥', d: '♦', c: '♣' })[c.suit] || c.suit;
+    const red = c.suit === 'h' || c.suit === 'd' ? ' red' : '';
+    return `<div class="card${mini ? ' mini' : ''}${red}"><span>${label}</span><span>${symbol}</span></div>`;
+  }
+
+  function seatVisualPos(realSeat, yourSeat, maxSeats) {
+    const n = maxSeats || 6;
+    const pivot = yourSeat != null ? yourSeat : 0;
+    const idx = ((realSeat - pivot) % n + n) % n;
+    const layout = seatLayout();
+    return layout[idx] || layout[0];
+  }
+
+  function unlockOrientation() {
+    try {
+      const o = screen.orientation || screen.mozOrientation || screen.msOrientation;
+      if (o && typeof o.unlock === 'function') o.unlock();
+    } catch (_) {}
+    try {
+      if (typeof screen.unlockOrientation === 'function') screen.unlockOrientation();
+      if (typeof screen.mozUnlockOrientation === 'function') screen.mozUnlockOrientation();
+    } catch (_) {}
+  }
+
+  function syncOrientationClass() {
+    document.body.classList.toggle('landscape', isLandscape());
+    document.body.classList.toggle('portrait', !isLandscape());
+  }
+
+  function ringHtml(sec, progress, cls) {
+    const urgent = sec <= 5 ? ' urgent' : '';
+    const p = Math.max(0, Math.min(1, progress));
+    return `<div class="cd-ring ${cls || ''}${urgent}" style="--p:${p}"><span>${sec}</span></div>`;
+  }
+
+  function $(id) { return document.getElementById(id); }
+  function show(el) { el && el.classList.remove('hidden'); }
+  function hide(el) { el && el.classList.add('hidden'); }
+
+  let toastTimer = null;
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    show(el);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => hide(el), 2400);
+  }
+
+  const state = {
+    host: resolveHost(),
+    ws: null,
+    connected: false,
+    playerId: null,
+    room: null,
+    liveChat: [],
+    roomList: [],
+    avatarId: Number(localStorage.getItem('pok_avatarId') || Math.floor(Math.random() * 12)),
+    ignoreRoomState: false,
+    expectingTable: false,
+    propTarget: null,
+    raiseTo: 0,
+    propQueue: [],
+    propPlaying: false,
+    showChat: false,
+    showRank: false,
+    bubbles: {}, // seat -> text
+    bubbleTimers: {},
+    cd: { sec: 0, progress: 1 },
+    wasMyTurn: false,
+    lastPhase: '',
+    lastHandNumber: -1,
+    lastActions: {},
+    lastSessionEnded: false,
+  };
+
+  function announceActions(room) {
+    if (!room?.seats) return;
+    room.seats.forEach((s) => {
+      const prev = state.lastActions[s.seat];
+      if (s.lastAction && s.lastAction !== prev && s.lastAction !== 'blind') {
+        const mine = s.seat === room.yourSeat;
+        sfx()?.action(s.lastAction);
+        voice()?.action(s.lastAction, mine ? '' : s.name);
+      }
+      state.lastActions[s.seat] = s.lastAction;
+    });
+  }
+
+  function sfx() { return window.Sfx || null; }
+  function voice() { return window.Voice || null; }
+
+  const PROP_LABEL = {
+    egg: '臭鸡蛋', tomato: '番茄', flower: '鲜花',
+    clap: '鼓掌', beer: '干杯', brick: '板砖',
+  };
+
+  function savePrefs() {
+    localStorage.setItem('pok_nickname', $('nick').value.trim());
+    localStorage.setItem('pok_lastRoom', $('roomCode').value.trim());
+    localStorage.setItem('pok_avatarId', String(state.avatarId));
+  }
+
+  function loadPrefs() {
+    $('nick').value = localStorage.getItem('pok_nickname') || '';
+    $('roomCode').value = localStorage.getItem('pok_lastRoom') || '';
+  }
+
+  function setConnected(on) {
+    state.connected = on;
+    const b = $('connBadge');
+    b.textContent = on ? '已连接' : '未连接';
+    b.className = `badge ${on ? 'on' : 'off'}`;
+  }
+
+  function send(msg) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    state.ws.send(JSON.stringify(msg));
+  }
+
+  let reconnectTimer = null;
+  let reconnectAttempt = 0;
+  let intentionalClose = false;
+
+  function scheduleReconnect(reason) {
+    if (intentionalClose) return;
+    if (reconnectTimer) return;
+    const delay = Math.min(12000, 1000 * Math.pow(1.6, reconnectAttempt));
+    reconnectAttempt += 1;
+    console.log('[pok-h5] reconnect in', delay, reason);
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      try {
+        await autoReconnect();
+      } catch (e) {
+        scheduleReconnect('retry');
+      }
+    }, delay);
+  }
+
+  async function autoReconnect() {
+    if (intentionalClose) return;
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) return;
+    const name = ($('nick').value.trim() || localStorage.getItem('pok_nickname') || '').trim();
+    const code = (state.room?.roomCode
+      || $('roomCode').value.trim()
+      || localStorage.getItem('pok_lastRoom') || '').trim();
+    await connect();
+    if (name && code && (state.room || code)) {
+      state.ignoreRoomState = false;
+      send({
+        type: 'reconnect',
+        roomCode: code,
+        name,
+        avatarId: state.avatarId,
+        force: false,
+      });
+    } else {
+      send({ type: 'list_rooms' });
+    }
+  }
+
+  function connect() {
+    return new Promise((resolve, reject) => {
+      if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+        resolve();
+        return;
+      }
+      intentionalClose = false;
+      const url = wsUrl(state.host);
+      console.log('[pok-h5] connecting', url);
+      try { if (state.ws) state.ws.close(); } catch (_) {}
+      const ws = new WebSocket(url);
+      state.ws = ws;
+      const timer = setTimeout(() => {
+        try { ws.close(); } catch (_) {}
+        reject(new Error('连接超时'));
+      }, 10000);
+
+      ws.onopen = () => {
+        clearTimeout(timer);
+        reconnectAttempt = 0;
+        setConnected(true);
+        resolve();
+      };
+      ws.onerror = () => {
+        clearTimeout(timer);
+        setConnected(false);
+        reject(new Error('连接失败，请确认能访问服务器 8080'));
+      };
+      ws.onclose = () => {
+        setConnected(false);
+        if (!intentionalClose) scheduleReconnect('socket-close');
+      };
+      ws.onmessage = (ev) => {
+        try { onMessage(JSON.parse(ev.data)); } catch (_) { toast('解析消息失败'); }
+      };
+    });
+  }
+
+  function onMessage(data) {
+    switch (data.type) {
+      case 'pong': break;
+      case 'error':
+        toast(data.message || '错误');
+        state.expectingTable = false;
+        break;
+      case 'kicked':
+        state.ignoreRoomState = true;
+        state.room = null;
+        goLobby();
+        toast(data.message || '你已被顶号下线');
+        break;
+      case 'reconnect_conflict':
+        if (confirm(data.message || '该昵称已在线，是否顶号进入？')) {
+          state.expectingTable = true;
+          send({
+            type: 'reconnect',
+            roomCode: data.roomCode,
+            name: data.name,
+            avatarId: state.avatarId,
+            force: true,
+          });
+        }
+        break;
+      case 'room_list':
+        state.roomList = data.rooms || [];
+        renderRoomList();
+        break;
+      case 'room_created':
+      case 'joined':
+      case 'reconnected':
+        state.playerId = data.playerId || null;
+        break;
+      case 'room_state':
+        if (state.ignoreRoomState) break;
+        {
+          const prevPhase = state.lastPhase;
+          const prevHand = state.lastHandNumber;
+          state.room = normalizeRoom(data.state);
+          if (state.room.chat?.length) state.liveChat = state.room.chat.slice();
+          // 发牌音效 + 开局口播
+          if (state.room.handNumber !== prevHand && state.room.handNumber > 0) {
+            sfx()?.deal();
+            voice()?.startGame();
+          } else if (prevPhase && prevPhase !== state.room.phase
+            && ['flop', 'turn', 'river'].includes(state.room.phase)) {
+            sfx()?.deal();
+          }
+          // 他人行动口播（根据 lastAction 变化）
+          announceActions(state.room);
+          state.lastPhase = state.room.phase;
+          state.lastHandNumber = state.room.handNumber || 0;
+
+          const myTurn = state.room.yourSeat != null
+            && state.room.currentSeat === state.room.yourSeat
+            && !!state.room.legalActions;
+          if (myTurn && !state.wasMyTurn) {
+            sfx()?.yourTurn();
+            voice()?.yourTurn();
+          }
+          state.wasMyTurn = myTurn;
+
+          window.VoiceChat?.syncSpeaking?.(state.room.seats);
+          updateMicStatusBar();
+          if (state.expectingTable) {
+            state.expectingTable = false;
+            sfx()?.join();
+            goTable();
+          }
+          if (!$('table').classList.contains('hidden')) renderTable();
+          if (state.room.sessionEnded) {
+            renderSessionEndModal();
+            if (!state.lastSessionEnded) show($('modalSessionEnd'));
+          } else if (state.lastSessionEnded) {
+            hide($('modalSessionEnd'));
+          }
+          state.lastSessionEnded = !!state.room.sessionEnded;
+        }
+        break;
+      case 'hand_result':
+        sfx()?.win();
+        if (data.result?.winners?.length) {
+          voice()?.win(data.result.winners[0].name);
+        }
+        showResult(data.result);
+        break;
+      case 'chat':
+        state.liveChat = state.liveChat.concat([data.message]).slice(-80);
+        sfx()?.chat();
+        showSeatBubble(data.message.seat, data.message.text);
+        // 用发送者声线播报（对方选 B，我这边就尽量用 B）
+        voice()?.speakAs(data.message.text, data.message.voice);
+        renderChat();
+        break;
+      case 'prop':
+        sfx()?.prop(data.prop);
+        voice()?.prop(data.fromName || '', PROP_LABEL[data.prop] || data.prop);
+        queueProp(data);
+        break;
+      case 'mic':
+        window.VoiceChat?.onMicState(data.seat, !!data.on);
+        if (state.room?.seats) {
+          const seat = state.room.seats.find((s) => s.seat === data.seat);
+          if (seat) seat.micOn = !!data.on;
+        }
+        updateMicButton();
+        updateMicStatusBar();
+        if (!$('table').classList.contains('hidden')) renderSeatsOnly();
+        break;
+      case 'voice_chunk':
+        if (data.seat !== state.room?.yourSeat) {
+          window.VoiceChat?.playChunk(data.data, data.mime);
+        }
+        break;
+      default: break;
+    }
+  }
+
+  function showSeatBubble(seat, text) {
+    if (seat == null) return;
+    state.bubbles[seat] = text;
+    clearTimeout(state.bubbleTimers[seat]);
+    state.bubbleTimers[seat] = setTimeout(() => {
+      delete state.bubbles[seat];
+      if (!$('table').classList.contains('hidden')) renderSeatsOnly();
+    }, 3500);
+    if (!$('table').classList.contains('hidden')) renderSeatsOnly();
+  }
+
+  function normalizeRoom(raw) {
+    const settings = raw.settings || {
+      startingChips: 1000,
+      smallBlind: raw.smallBlind || 5,
+      bigBlind: raw.bigBlind || 10,
+      maxRaise: 200,
+      maxSeats: raw.maxSeats || 6,
+    };
+    return {
+      ...raw,
+      settings,
+      phaseLabel: phaseLabel(raw.phase),
+      isWaiting: raw.phase === 'waiting' || raw.phase === 'hand_over',
+      isHost: !!state.playerId && raw.hostId === state.playerId,
+      isSpectator: !!raw.isSpectator,
+      spectatorCount: raw.spectatorCount || 0,
+      pot: raw.pot || 0,
+      communityCards: raw.communityCards || [],
+      seats: raw.seats || [],
+      ranking: raw.ranking || [],
+      readySeats: raw.readySeats || [],
+      actionDeadline: raw.actionDeadline || null,
+      actionTimeoutSec: raw.actionTimeoutSec || 30,
+      legalActions: raw.legalActions || null,
+      yourSeat: raw.yourSeat,
+      currentSeat: raw.currentSeat,
+      sessionEnded: !!raw.sessionEnded,
+      sessionEndedBy: raw.sessionEndedBy || null,
+      sessionVotes: raw.sessionVotes || [],
+      yourSessionChoice: raw.yourSessionChoice || null,
+      sessionVoteMismatch: !!raw.sessionVoteMismatch,
+      yourRebuyCount: raw.yourRebuyCount || 0,
+      maxRebuys: raw.maxRebuys || 10,
+    };
+  }
+
+  function isIos() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function isStandalone() {
+    return window.matchMedia('(display-mode: standalone)').matches
+      || navigator.standalone === true;
+  }
+
+  function isFs() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  function setImmersive(on) {
+    document.body.classList.toggle('immersive', !!on);
+    try { localStorage.setItem('pok_immersive', on ? '1' : '0'); } catch (_) {}
+    syncOrientationClass();
+    if (on) unlockOrientation();
+    updateFsButtons();
+  }
+
+  function updateFsButtons() {
+    const on = document.body.classList.contains('immersive') || isFs();
+    ['btnFs', 'btnLobbyFs'].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      if (id === 'btnFs') {
+        el.classList.toggle('active', on);
+        el.textContent = on ? '⛶' : '⛶';
+        el.title = on ? '退出沉浸' : '全屏沉浸';
+      } else {
+        el.textContent = on ? '⛶ 已沉浸（再点退出）' : '⛶ 全屏 / 沉浸模式';
+      }
+    });
+  }
+
+  async function toggleFullscreen() {
+    sfx()?.click();
+    const on = document.body.classList.contains('immersive');
+
+    if (on) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+      } catch (_) {}
+      setImmersive(false);
+      toast('已退出沉浸');
+    } else {
+      try {
+        const el = document.documentElement;
+        const req = el.requestFullscreen
+          || el.webkitRequestFullscreen
+          || el.webkitRequestFullScreen;
+        if (req) {
+          // 允许横竖屏自由旋转（部分安卓浏览器）
+          const p = req.call(el, { navigationUI: 'hide' });
+          if (p && typeof p.then === 'function') await p;
+        }
+      } catch (_) {
+        // iOS Safari 往往不支持，改用沉浸布局
+      }
+      unlockOrientation();
+      setImmersive(true);
+      if (isIos() && !isStandalone() && !localStorage.getItem('pok_ios_guide_shown')) {
+        show($('iosGuide'));
+        localStorage.setItem('pok_ios_guide_shown', '1');
+      } else if (!isFs()) {
+        toast(isIos() ? '已沉浸（可「添加到主屏幕」真全屏）·可横竖屏' : '已全屏/沉浸·可横竖旋转');
+      } else {
+        toast('已全屏·可横竖旋转');
+      }
+    }
+    updateFsButtons();
+  }
+
+  function goLobby() {
+    show($('lobby'));
+    hide($('table'));
+    hideChatPop();
+    hide($('rankPanel'));
+    closeRebuyModal();
+    state.showChat = false;
+    state.showRank = false;
+    window.VoiceChat?.stop();
+    updateMicButton();
+    updateRebuyButton();
+  }
+
+  function hideChatPop() {
+    hide($('chatPop'));
+    hide($('chatMask'));
+    state.showChat = false;
+  }
+
+  function showChatPop() {
+    state.showChat = true;
+    state.showRank = false;
+    hide($('rankPanel'));
+    renderChat();
+    renderQuickChats();
+    const btn = $('btnChat');
+    const pop = $('chatPop');
+    const rect = btn.getBoundingClientRect();
+    const w = Math.min(300, window.innerWidth - 24);
+    let left = rect.right - w;
+    left = Math.max(12, Math.min(left, window.innerWidth - w - 12));
+    let top = rect.bottom + 8;
+    if (top + 280 > window.innerHeight) top = Math.max(12, rect.top - 280);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+    show($('chatMask'));
+    show(pop);
+  }
+
+  function renderQuickChats() {
+    const box = $('quickChats');
+    if (!box) return;
+    const list = window.QUICK_CHATS || [];
+    box.innerHTML = list.map((t, i) =>
+      `<button type="button" class="quick-chip" data-i="${i}">${escapeHtml(t)}</button>`
+    ).join('');
+  }
+
+  function sendChatText(text, closeAfter) {
+    const t = (text || '').trim();
+    if (!t) return;
+    send({
+      type: 'chat',
+      text: t,
+      voice: voice()?.getChatVoice?.(),
+    });
+    $('chatText').value = '';
+    if (closeAfter !== false) hideChatPop();
+  }
+
+  function goTable() {
+    hide($('lobby'));
+    show($('table'));
+    // 进桌默认沉浸，更接近 App
+    if (localStorage.getItem('pok_immersive') !== '0') {
+      setImmersive(true);
+    }
+    renderTable();
+    updateFsButtons();
+    updateRebuyButton();
+  }
+
+  function calcCountdown() {
+    const room = state.room;
+    if (!room || !room.actionDeadline) {
+      state.cd = { sec: 0, progress: 1, active: false };
+      return state.cd;
+    }
+    const total = (room.actionTimeoutSec || 30) * 1000;
+    const left = Math.max(0, room.actionDeadline - Date.now());
+    const sec = Math.ceil(left / 1000);
+    const progress = total > 0 ? Math.min(1, left / total) : 0;
+    state.cd = { sec, progress, active: true };
+    return state.cd;
+  }
+
+  function tickCountdown() {
+    if ($('table').classList.contains('hidden') || !state.room) return;
+    const cd = calcCountdown();
+    const myTurn = state.room.yourSeat != null
+      && state.room.currentSeat === state.room.yourSeat
+      && !!state.room.legalActions;
+
+    if (myTurn && cd.active) {
+      show($('turnBanner'));
+      const ring = $('bannerRing');
+      ring.style.setProperty('--p', String(cd.progress));
+      ring.classList.toggle('urgent', cd.sec <= 5);
+      $('bannerSec').textContent = String(cd.sec);
+    } else {
+      hide($('turnBanner'));
+    }
+
+    // 更新座位上的倒计时环数字（不整桌重绘，只改环）
+    document.querySelectorAll('[data-cd-seat]').forEach((el) => {
+      const seat = Number(el.dataset.cdSeat);
+      if (state.room.currentSeat === seat && cd.active) {
+        el.style.setProperty('--p', String(cd.progress));
+        el.classList.toggle('urgent', cd.sec <= 5);
+        el.querySelector('span').textContent = String(cd.sec);
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+    });
+  }
+
+  function renderAvatars() {
+    const box = $('avatars');
+    box.innerHTML = AVATAR_COLORS.map((color, id) =>
+      `<div class="avatar${id === state.avatarId ? ' active' : ''}" data-id="${id}" style="background:${color}">${id + 1}</div>`
+    ).join('');
+    box.onclick = (e) => {
+      const t = e.target.closest('.avatar');
+      if (!t) return;
+      state.avatarId = Number(t.dataset.id);
+      savePrefs();
+      renderAvatars();
+      if (state.connected) send({ type: 'set_avatar', avatarId: state.avatarId });
+    };
+  }
+
+  function roomActionLabel(r) {
+    const midHand = r.phase !== 'waiting' && r.phase !== 'hand_over';
+    if (midHand || r.joinable === false) return '观战';
+    return '加入';
+  }
+
+  function renderRoomList() {
+    const el = $('roomList');
+    if (!state.roomList.length) {
+      el.innerHTML = '<div class="muted">暂无房间，先创建一个吧</div>';
+      return;
+    }
+    el.innerHTML = state.roomList.map((r) => `
+      <div class="room-item" data-code="${r.roomCode}" title="点按进入">
+        <div class="code">${r.roomCode}</div>
+        <div class="muted">${escapeHtml(r.hostName || '')} · ${r.playerCount}/${r.maxSeats} · ${phaseLabel(r.phase)}</div>
+        <div class="room-act">${roomActionLabel(r)}</div>
+      </div>
+    `).join('');
+  }
+
+  function renderSeatsOnly() {
+    const room = state.room;
+    if (!room) return;
+    const cd = calcCountdown();
+    const maxSeats = room.settings.maxSeats || 6;
+    const bySeat = {};
+    room.seats.forEach((s) => { bySeat[s.seat] = s; });
+    const pivot = room.yourSeat != null ? room.yourSeat : 0;
+    let html = '';
+    for (let i = 0; i < maxSeats; i++) {
+      const real = (pivot + i) % maxSeats;
+      const pos = seatLayout()[i] || seatLayout()[0];
+      const s = bySeat[real];
+      if (!s) {
+        html += `<div class="seat empty" style="left:${pos.left}%;top:${pos.top}%;"><div class="empty-seat">空座</div></div>`;
+        continue;
+      }
+      const turn = s.seat === room.currentSeat ? ' turn' : '';
+      const folded = s.folded ? ' folded' : '';
+      const color = AVATAR_COLORS[(s.avatarId || 0) % 12];
+      const src = avatarUrl(s.avatarUrl);
+      const holes = (s.holeCards && s.holeCards.length)
+        ? s.holeCards.map((c) => cardHtml(c, true)).join('')
+        : (!s.folded && room.phase !== 'waiting' && room.phase !== 'hand_over'
+          ? '<div class="card mini back">?</div><div class="card mini back">?</div>' : '');
+      const bubble = state.bubbles[real]
+        ? `<div class="bubble">${escapeHtml(state.bubbles[real])}</div>` : '';
+      const showCd = room.currentSeat === real && cd.active && real !== room.yourSeat;
+      const cdEl = `<div class="cd-ring sm${cd.sec <= 5 ? ' urgent' : ''}${showCd ? '' : ' hidden'}" data-cd-seat="${real}" style="--p:${cd.progress}"><span>${cd.sec}</span></div>`;
+
+      const rmBot = (room.isHost && s.isBot && room.isWaiting)
+        ? `<button type="button" class="rm-bot" data-rm-bot="${real}">删AI</button>` : '';
+      const speaking = window.VoiceChat?.speakingSeats?.() || [];
+      const micOn = !s.isBot && (s.micOn || speaking.includes(real)
+        || (real === room.yourSeat && window.VoiceChat?.isOn?.()));
+      const micDot = s.isBot ? ''
+        : `<span class="mic-dot ${micOn ? 'on' : 'off'}" title="${micOn ? '开麦' : '闭麦'}">${micOn ? '🎤' : '🔇'}</span>`;
+      html += `<div class="seat${turn}${folded}" style="left:${pos.left}%;top:${pos.top}%;" data-seat="${real}">
+        <div class="seat-stack">
+          ${bubble}
+          ${cdEl}
+          <div class="av-wrap">
+            <div class="av" style="background:${color}">${src ? `<img src="${src}" alt="">` : (s.avatarId + 1)}
+              ${s.isDealer ? '<span class="badge-s">D</span>' : ''}
+            </div>
+            ${micDot}
+          </div>
+          <div class="name">${escapeHtml(displayName(s))}</div>
+          <div class="chips">${s.chips}</div>
+          ${!s.isBot ? `<div class="mic-tag ${micOn ? 'on' : ''}">${micOn ? '开麦' : '闭麦'}</div>` : ''}
+          ${rmBot}
+          ${s.bet ? `<div class="bet">注 ${s.bet}</div>` : ''}
+          ${s.lastAction ? `<div class="act">${actionLabel(s.lastAction)}</div>` : ''}
+          <div class="holes">${holes}</div>
+          ${s.connected === false ? '<div class="act">离线</div>' : ''}
+        </div>
+      </div>`;
+    }
+    $('seats').innerHTML = html;
+    updateMicStatusBar();
+  }
+
+  function escapeHtml(s) {
+    return String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  /** 机器人展示名：只加一次（AI），避免旧数据重复 */
+  function displayName(s) {
+    const n = String((s && s.name) || '');
+    if (!s || !s.isBot) return n;
+    if (/（AI）$|\(AI\)$/i.test(n)) return n;
+    return `${n}（AI）`;
+  }
+
+  function renderTable() {
+    const room = state.room;
+    if (!room) return;
+    $('tbRoom').textContent = `房号 ${room.roomCode}`;
+    $('tbMeta').textContent = `第 ${room.handNumber || 0} 手 · ${room.phaseLabel}`;
+    $('pot').textContent = `底池 ${room.pot}`;
+    $('board').innerHTML = room.communityCards.length
+      ? room.communityCards.map((c) => cardHtml(c)).join('')
+      : '<span class="muted small">公共牌</span>';
+
+    renderSeatsOnly();
+    tickCountdown();
+
+    if (room.isWaiting || room.isSpectator || room.sessionEnded) {
+      show($('hostBar'));
+      if (room.isSpectator) {
+        $('hostInfo').textContent = `👁 观战中（围观 ${room.spectatorCount}）· 看不到他人底牌`;
+        $('btnAddBot').classList.add('hidden');
+        $('btnStart').classList.add('hidden');
+        $('btnReady').classList.add('hidden');
+        const canSit = room.isWaiting && room.seats.length < (room.settings.maxSeats || 6);
+        $('btnSitDown').classList.toggle('hidden', false);
+        $('btnSitDown').disabled = !canSit;
+        $('btnSitDown').textContent = canSit ? '入座加入牌局' : '等本局结束且有空位';
+      } else if (room.sessionEnded) {
+        $('hostInfo').textContent = '本局结束：须全员一致选择「准备继续」或「开新一局」';
+        $('btnAddBot').classList.add('hidden');
+        $('btnStart').classList.add('hidden');
+        $('btnReady').classList.remove('hidden');
+        $('btnReady').disabled = false;
+        $('btnReady').textContent = '打开排行榜表决';
+        $('btnSitDown').classList.add('hidden');
+      } else {
+        $('hostInfo').textContent = `盲注 ${room.settings.smallBlind}/${room.settings.bigBlind} · 加注上限 ${room.settings.maxRaise}`;
+        $('btnAddBot').classList.toggle('hidden', !room.isHost);
+        $('btnStart').classList.toggle('hidden', !room.isHost || !!room.awaitingReady);
+        $('btnReady').classList.toggle('hidden', !room.awaitingReady);
+        $('btnReady').disabled = !!room.youReady;
+        $('btnReady').textContent = room.youReady ? '已准备' : '准备';
+        $('btnSitDown').classList.add('hidden');
+      }
+    } else {
+      hide($('hostBar'));
+    }
+    updateRebuyButton();
+
+    const legal = room.legalActions;
+    if (legal) {
+      show($('actionBar'));
+      const canRaise = !!legal.raise && legal.maxRaise >= legal.minRaise;
+      $('raiseBox').classList.toggle('hidden', !canRaise);
+      if (canRaise) {
+        const sl = $('raiseSlider');
+        sl.min = legal.minRaise;
+        sl.max = legal.maxRaise;
+        sl.step = 5;
+        if (!state.raiseTo || state.raiseTo < legal.minRaise || state.raiseTo > legal.maxRaise) {
+          state.raiseTo = legal.minRaise;
+        }
+        sl.value = state.raiseTo;
+        $('raiseLabel').textContent = `加注至 ${state.raiseTo}`;
+      }
+      const btns = [];
+      if (legal.fold) btns.push('<button class="btn danger" data-act="fold">弃牌</button>');
+      if (legal.check) btns.push('<button class="btn ok" data-act="check">过牌</button>');
+      if (legal.call) btns.push(`<button class="btn ok" data-act="call">跟注 ${legal.callAmount}</button>`);
+      if (legal.raise) btns.push('<button class="btn gold" data-act="raise">加注</button>');
+      if (legal.allIn) btns.push(`<button class="btn danger" data-act="all_in">ALL IN ${legal.maxRaise}</button>`);
+      $('actBtns').innerHTML = btns.join('');
+    } else {
+      hide($('actionBar'));
+    }
+
+    renderChat();
+    renderRank();
+    if (state.showChat) showChatPop();
+    else hideChatPop();
+    $('rankPanel').classList.toggle('hidden', !state.showRank);
+  }
+
+  function renderChat() {
+    const el = $('chatList');
+    el.innerHTML = state.liveChat.map((m) =>
+      `<div class="chat-item"><b>${escapeHtml(m.name)}:</b>${escapeHtml(m.text)}</div>`
+    ).join('');
+    el.scrollTop = el.scrollHeight;
+  }
+
+  function renderRank() {
+    const room = state.room;
+    let list = [];
+    if (room) {
+      list = (room.ranking && room.ranking.length)
+        ? room.ranking.slice()
+        : room.seats.map((s) => ({
+          name: s.name, chips: s.chips, net: s.chips, isBot: s.isBot,
+          avatarId: s.avatarId, connected: s.connected, seated: true,
+        }));
+      list.sort((a, b) => (b.net ?? b.chips) - (a.net ?? a.chips));
+    }
+    $('rankList').innerHTML = list.map((r, i) => {
+      const color = AVATAR_COLORS[(r.avatarId || 0) % 12];
+      const net = r.net != null ? r.net : r.chips;
+      const netCls = net >= 0 ? 'ok' : 'bad';
+      const tag = r.seated === false ? '·离' : '';
+      const nm = displayName(r);
+      return `<div class="rank-item">
+        <span class="rank-no">${i + 1}</span>
+        <span class="rank-av" style="background:${color}">${(r.avatarId || 0) + 1}</span>
+        <span class="rank-name">${escapeHtml(nm)}${tag}</span>
+        <span class="rank-chips ${netCls}">${net >= 0 ? '+' : ''}${net}</span>
+      </div>`;
+    }).join('') || '<div class="muted small">暂无</div>';
+  }
+
+  function showResult(result) {
+    if (!result) return;
+    $('resultBody').innerHTML = (result.winners || []).map((w) =>
+      `<div class="winner"><span>${escapeHtml(w.name)} +${w.amount}</span><span class="muted">${escapeHtml(w.handRank || '')}</span></div>`
+    ).join('') || '<div class="muted">无结果</div>';
+    show($('modalResult'));
+  }
+
+  function queueProp(ev) {
+    state.propQueue.push(ev);
+    playProp();
+  }
+
+  function playProp() {
+    if (state.propPlaying) return;
+    const ev = state.propQueue.shift();
+    if (!ev || !state.room) return;
+    state.propPlaying = true;
+    const meta = PROP_OPTIONS.find((p) => p.id === ev.prop) || PROP_OPTIONS[0];
+    const from = seatVisualPos(ev.fromSeat, state.room.yourSeat, state.room.settings.maxSeats);
+    const to = seatVisualPos(ev.toSeat, state.room.yourSeat, state.room.settings.maxSeats);
+    const flight = $('flight');
+    const ball = flight.querySelector('.prop-ball');
+    $('flightEmoji').textContent = meta.emoji;
+    ball.style.background = meta.color;
+    hide($('flightBurst'));
+    flight.classList.remove('flying', 'hit');
+    flight.style.left = `${from.left}%`;
+    flight.style.top = `${from.top}%`;
+    show(flight);
+    requestAnimationFrame(() => {
+      flight.classList.add('flying');
+      flight.style.left = `${to.left}%`;
+      flight.style.top = `${to.top}%`;
+    });
+    setTimeout(() => {
+      flight.classList.add('hit');
+      $('flightBurst').textContent = meta.emoji;
+      show($('flightBurst'));
+    }, 920);
+    setTimeout(() => {
+      hide(flight);
+      flight.classList.remove('flying', 'hit');
+      state.propPlaying = false;
+      playProp();
+    }, 1300);
+  }
+
+  async function ensureConnected() {
+    if (state.connected) return;
+    await connect();
+  }
+
+  async function enter(fn) {
+    try {
+      savePrefs();
+      await ensureConnected();
+      state.ignoreRoomState = false;
+      state.expectingTable = true;
+      fn();
+      setTimeout(() => { state.expectingTable = false; }, 8000);
+    } catch (e) {
+      state.expectingTable = false;
+      toast(e.message || '操作失败');
+    }
+  }
+
+  const DEFAULT_VOICE_OPTIONS = [
+    ['fallback||zh_f_0', '女声1'],
+    ['fallback||zh_f_1', '女声2'],
+    ['fallback||zh_f_2', '女声3（软）'],
+    ['fallback||zh_m_0', '男声1'],
+    ['fallback||zh_m_1', '男声2'],
+    ['fallback||zh_m_2', '男声3（沉）'],
+  ];
+
+  function fillDefaultVoiceSelect(sel, selectedUri) {
+    const cur = selectedUri || 'fallback||zh_f_0';
+    sel.innerHTML = DEFAULT_VOICE_OPTIONS.map(([u, l]) =>
+      `<option value="${u}" ${u === cur ? 'selected' : ''}>${l}</option>`
+    ).join('');
+  }
+
+  function refreshVoiceSelect() {
+    const sel = $('voiceSelect');
+    if (!sel) return;
+    const v = voice();
+    if (!v) {
+      fillDefaultVoiceSelect(sel, sel.value || 'fallback||zh_f_0');
+      return;
+    }
+    try { v.refreshVoices(); } catch (_) {}
+    let list = [];
+    try { list = v.getVoicesForUi() || []; } catch (_) { list = []; }
+    if (!list.length) {
+      fillDefaultVoiceSelect(sel, 'fallback||zh_f_0');
+      try { v.setVoiceByUri('fallback||zh_f_0'); } catch (_) {}
+      return;
+    }
+    sel.innerHTML = list.map((item) =>
+      `<option value="${String(item.uri).replace(/"/g, '&quot;')}" ${item.selected ? 'selected' : ''}>${item.label}</option>`
+    ).join('');
+  }
+
+  function updateMicButton() {
+    const btn = $('btnMic');
+    if (!btn) return;
+    const on = !!window.VoiceChat?.isOn();
+    btn.classList.toggle('on', on);
+    btn.textContent = on ? '🎙' : '🎤';
+    btn.title = on ? '开麦中（点按闭麦）' : '闭麦（点按开麦）';
+  }
+
+  /** 顶栏补筹按钮：只改 disabled，不增删 DOM，避免顶栏错位 */
+  function updateRebuyButton() {
+    const btn = $('btnRebuy');
+    if (!btn) return;
+    const room = state.room;
+    const seated = !!(room && room.yourSeat != null && !room.isSpectator);
+    btn.disabled = !seated;
+    btn.title = seated ? '补筹 +100' : '入座后可补筹';
+  }
+
+  function myChips() {
+    const room = state.room;
+    if (!room || room.yourSeat == null) return null;
+    const me = room.seats.find((s) => s.seat === room.yourSeat);
+    return me ? me.chips : null;
+  }
+
+  function openRebuyModal() {
+    if (!$('btnRebuy') || $('btnRebuy').disabled) {
+      toast('入座后才能补筹');
+      return;
+    }
+    const chips = myChips();
+    const room = state.room;
+    const used = room?.yourRebuyCount || 0;
+    const max = room?.maxRebuys || 10;
+    $('rebuyHint').textContent = chips == null
+      ? `当前筹码 — · 补筹 ${used}/${max}`
+      : `当前筹码 ${chips} · 补筹 ${used}/${max}`;
+    show($('rebuyModal'));
+  }
+
+  function choiceLabel(c) {
+    if (c === 'continue') return '准备继续';
+    if (c === 'new_game') return '开新一局';
+    return '未选';
+  }
+
+  function renderSessionEndModal() {
+    const room = state.room;
+    const modal = $('modalSessionEnd');
+    if (!room || !modal) return;
+    const by = room.sessionEndedBy;
+    $('sessionEndHint').textContent = by
+      ? `${by} 筹码归零，游戏结束。须全员一致选择后继续。`
+      : '有真人筹码归零，游戏结束。须全员一致选择后继续。';
+    let list = (room.ranking && room.ranking.length)
+      ? room.ranking.slice()
+      : room.seats.map((s) => ({
+        name: s.name, chips: s.chips, net: s.chips, isBot: s.isBot,
+      }));
+    list.sort((a, b) => (b.net ?? b.chips) - (a.net ?? a.chips));
+    $('sessionRankBody').innerHTML = list.map((r, i) => {
+      const net = r.net != null ? r.net : r.chips;
+      const netCls = net >= 0 ? 'ok' : 'bad';
+      return `<div class="rank-item">
+        <span class="rank-no">${i + 1}</span>
+        <span class="rank-name">${escapeHtml(r.name)}${r.isBot ? '·AI' : ''}</span>
+        <span class="rank-chips ${netCls}">净${net >= 0 ? '+' : ''}${net}</span>
+        <span class="muted small"> 筹${r.chips ?? 0}</span>
+      </div>`;
+    }).join('') || '<div class="muted small">暂无</div>';
+    $('sessionVoteBody').innerHTML = (room.sessionVotes || []).map((v) =>
+      `<div>${escapeHtml(v.name)}：${choiceLabel(v.choice)}</div>`
+    ).join('') || '<div>等待表决…</div>';
+    $('sessionVoteMismatch').classList.toggle('hidden', !room.sessionVoteMismatch);
+    $('sessionRebuyHint').textContent =
+      `补筹 ${room.yourRebuyCount || 0}/${room.maxRebuys || 10} · 继续后筹码为0需先补筹再准备`;
+    const canVote = room.yourSeat != null && !room.isSpectator;
+    $('btnSessionContinue').classList.toggle('hidden', !canVote);
+    $('btnSessionNewGame').classList.toggle('hidden', !canVote);
+    $('btnSessionClose').classList.toggle('hidden', canVote);
+    $('btnSessionContinue').textContent =
+      room.yourSessionChoice === 'continue' ? '已选·准备继续' : '准备继续';
+    $('btnSessionNewGame').textContent =
+      room.yourSessionChoice === 'new_game' ? '已选·开新一局' : '开新一局';
+  }
+
+  function closeRebuyModal() {
+    hide($('rebuyModal'));
+  }
+
+  function updateMicStatusBar() {
+    const el = $('micStatus');
+    const room = state.room;
+    if (!el || !room) return;
+    const humans = (room.seats || []).filter((s) => !s.isBot);
+    if (!humans.length) {
+      el.textContent = '';
+      el.classList.add('hidden');
+      return;
+    }
+    const speaking = new Set(window.VoiceChat?.speakingSeats?.() || []);
+    const on = [];
+    const off = [];
+    humans.forEach((s) => {
+      const isOn = s.micOn || speaking.has(s.seat)
+        || (s.seat === room.yourSeat && window.VoiceChat?.isOn?.());
+      if (isOn) on.push(s.name);
+      else off.push(s.name);
+    });
+    el.textContent = `开麦：${on.length ? on.join('、') : '无'}　闭麦：${off.length ? off.join('、') : '无'}`;
+    el.classList.remove('hidden');
+  }
+
+  function openBotPicker() {
+    const room = state.room;
+    if (!room) return;
+    const used = new Set(room.seats.map((s) => s.name));
+    const pool = window.BOT_NAME_POOL || [];
+    const box = $('botNameList');
+    const available = pool.filter((n) => !used.has(n));
+    const rows = (available.length ? available : ['神秘人']).map((n) =>
+      `<button type="button" data-name="${n}">${n}</button>`
+    ).join('');
+    box.innerHTML = `${rows}<button type="button" data-name="">随机一个</button>`;
+    show($('botPickModal'));
+  }
+
+  function bind() {
+    $('serverLabel').textContent = state.host;
+    loadPrefs();
+    renderAvatars();
+    refreshVoiceSelect();
+    window.__pokOnVoicesReady = () => refreshVoiceSelect();
+    // 系统声线异步加载
+    if (window.speechSynthesis) {
+      speechSynthesis.onvoiceschanged = () => refreshVoiceSelect();
+    }
+    window.VoiceChat?.setSender((msg) => send(msg));
+    $('voiceSelect').onchange = (e) => {
+      voice()?.unlock?.();
+      voice()?.setVoiceByUri(e.target.value);
+      voice()?.preview();
+    };
+    $('btnVoiceNext').onclick = () => {
+      sfx()?.click();
+      voice()?.unlock?.();
+      const next = voice()?.cycleNext();
+      refreshVoiceSelect();
+      voice()?.preview();
+      if (next) toast(`已切换：${next.label || next.name}`);
+    };
+    $('btnVoicePreview').onclick = () => {
+      sfx()?.click();
+      voice()?.unlock?.();
+      voice()?.preview();
+      const hint = voice()?.supportHint?.()
+        || '点按试听；小米/华为/QQ 浏览器会自动用网络语音';
+      setTimeout(() => toast(hint), 80);
+    };
+    $('propGrid').innerHTML = PROP_OPTIONS.map((p) =>
+      `<div class="prop-item" data-id="${p.id}"><span class="pe">${p.emoji}</span>${PROP_LABEL[p.id]}</div>`
+    ).join('');
+
+    $('btnAdvanced').onclick = () => $('advanced').classList.toggle('hidden');
+    $('btnCreate').onclick = () => {
+      const name = $('nick').value.trim();
+      if (!name) return toast('请填写昵称');
+      enter(() => send({
+        type: 'create_room',
+        name,
+        avatarId: state.avatarId,
+        startingChips: Number($('chips').value) || 1000,
+        bigBlind: Number($('bb').value) || 10,
+        maxRaise: Number($('maxRaise').value) || 200,
+      }));
+    };
+    $('btnJoin').onclick = () => {
+      const name = $('nick').value.trim();
+      const roomCode = $('roomCode').value.trim();
+      if (!name || !roomCode) return toast('请填写昵称和房间号');
+      // 服务端自动：同名重连/顶号、牌局中观战、空位入座
+      enter(() => send({ type: 'join_room', roomCode, name, avatarId: state.avatarId }));
+    };
+    $('btnRefresh').onclick = async () => {
+      try {
+        await ensureConnected();
+        send({ type: 'list_rooms' });
+      } catch (e) { toast(e.message); }
+    };
+    $('roomList').onclick = (e) => {
+      const item = e.target.closest('.room-item');
+      if (!item) return;
+      const roomCode = item.dataset.code || '';
+      const name = $('nick').value.trim();
+      if (!roomCode) return;
+      $('roomCode').value = roomCode;
+      if (!name) return toast('请先填写昵称');
+      sfx()?.click();
+      enter(() => send({ type: 'join_room', roomCode, name, avatarId: state.avatarId }));
+    };
+    $('btnFs').onclick = () => toggleFullscreen();
+    $('btnLobbyFs').onclick = () => toggleFullscreen();
+    $('btnIosImmerse').onclick = () => {
+      hide($('iosGuide'));
+      setImmersive(true);
+      toast('已开启沉浸模式');
+    };
+    $('btnIosClose').onclick = () => hide($('iosGuide'));
+    document.addEventListener('fullscreenchange', updateFsButtons);
+    document.addEventListener('webkitfullscreenchange', updateFsButtons);
+    $('btnLeave').onclick = () => {
+      sfx()?.click();
+      if (!confirm('确定离开房间？')) return;
+      state.ignoreRoomState = true;
+      send({ type: 'leave_room' });
+      state.room = null;
+      state.liveChat = [];
+      goLobby();
+      if (state.connected) send({ type: 'list_rooms' });
+    };
+    $('btnAddBot').onclick = () => { sfx()?.click(); openBotPicker(); };
+    $('btnSitDown').onclick = () => {
+      sfx()?.click();
+      send({ type: 'sit_down' });
+    };
+    $('btnBotPickCancel').onclick = () => hide($('botPickModal'));
+    $('botNameList').onclick = (e) => {
+      const btn = e.target.closest('button[data-name]');
+      if (!btn) return;
+      sfx()?.click();
+      const name = btn.dataset.name;
+      hide($('botPickModal'));
+      send(name ? { type: 'add_bot', name } : { type: 'add_bot' });
+    };
+    $('btnMic').onclick = async () => {
+      sfx()?.click();
+      try {
+        const on = await window.VoiceChat?.toggle();
+        if (state.room?.yourSeat != null && state.room.seats) {
+          const me = state.room.seats.find((s) => s.seat === state.room.yourSeat);
+          if (me) me.micOn = !!on;
+        }
+        updateMicButton();
+        updateMicStatusBar();
+        if (!$('table').classList.contains('hidden')) renderSeatsOnly();
+        toast(on ? '已开麦，对面能听到你' : '已闭麦');
+      } catch (err) {
+        toast(err.message || '麦克风不可用（需 HTTPS 或本机授权）');
+        updateMicButton();
+      }
+    };
+    $('btnStart').onclick = () => { sfx()?.click(); send({ type: 'start_game' }); };
+    $('btnReady').onclick = () => {
+      sfx()?.click();
+      if (state.room?.sessionEnded) {
+        renderSessionEndModal();
+        show($('modalSessionEnd'));
+        return;
+      }
+      send({ type: 'ready' });
+    };
+    $('btnSessionContinue').onclick = () => {
+      sfx()?.click();
+      send({ type: 'session_choice', choice: 'continue' });
+    };
+    $('btnSessionNewGame').onclick = () => {
+      sfx()?.click();
+      send({ type: 'session_choice', choice: 'new_game' });
+    };
+    $('btnSessionClose').onclick = () => {
+      sfx()?.click();
+      hide($('modalSessionEnd'));
+    };
+    let rebuyLock = false;
+    $('btnRebuy').onclick = () => {
+      sfx()?.click();
+      openRebuyModal();
+    };
+    $('btnRebuyClose').onclick = () => { sfx()?.click(); closeRebuyModal(); };
+    $('rebuyModal').onclick = (e) => {
+      if (e.target === $('rebuyModal')) closeRebuyModal();
+    };
+    $('btnRebuyConfirm').onclick = () => {
+      if (rebuyLock || $('btnRebuy').disabled) return;
+      sfx()?.click();
+      rebuyLock = true;
+      const btn = $('btnRebuyConfirm');
+      btn.disabled = true;
+      send({ type: 'broke_bonus' });
+      toast('已申请补筹 +100');
+      closeRebuyModal();
+      // 不整桌重绘，等 room_state；短暂锁避免连点卡顿
+      setTimeout(() => {
+        rebuyLock = false;
+        btn.disabled = false;
+      }, 900);
+    };
+
+    $('raiseSlider').oninput = (e) => {
+      state.raiseTo = Number(e.target.value);
+      $('raiseLabel').textContent = `加注至 ${state.raiseTo}`;
+    };
+    $('raiseBox').onclick = (e) => {
+      const t = e.target.closest('[data-raise]');
+      if (!t || !state.room?.legalActions) return;
+      const legal = state.room.legalActions;
+      const pot = state.room.pot || 0;
+      let v = state.raiseTo;
+      if (t.dataset.raise === 'half') v = Math.round(pot * 0.5);
+      if (t.dataset.raise === 'pot') v = pot;
+      if (t.dataset.raise === 'max') v = legal.maxRaise;
+      state.raiseTo = Math.max(legal.minRaise, Math.min(legal.maxRaise, v));
+      $('raiseSlider').value = state.raiseTo;
+      $('raiseLabel').textContent = `加注至 ${state.raiseTo}`;
+    };
+    $('actBtns').onclick = (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const act = btn.dataset.act;
+      // 口播交给 room_state 的 lastAction，避免重复
+      sfx()?.action(act);
+      if (act === 'raise') send({ type: 'action', action: 'raise', amount: state.raiseTo });
+      else send({ type: 'action', action: act });
+    };
+
+    function hidePropPop() {
+      hide($('propPop'));
+      hide($('propMask'));
+      state.propTarget = null;
+    }
+
+    function showPropPop(seat, name, anchorEl) {
+      state.propTarget = seat;
+      $('propTitle').textContent = name || '互动';
+      const pop = $('propPop');
+      const mask = $('propMask');
+      show(mask);
+      show(pop);
+
+      // 锚点：座位头像中心
+      const rect = (anchorEl.querySelector('.av') || anchorEl).getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top;
+      const popW = 168;
+      const popH = 150;
+      let left = cx;
+      let top = cy - 8;
+      let below = false;
+
+      // 靠近顶部则向下展开
+      if (top - popH < 8) {
+        below = true;
+        top = rect.bottom + 4;
+      }
+      left = Math.max(popW / 2 + 8, Math.min(window.innerWidth - popW / 2 - 8, left));
+
+      pop.classList.toggle('below', below);
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+    }
+
+    // 聊天：底部窄条开关
+    $('btnChat').onclick = () => {
+      sfx()?.click();
+      if (state.showChat) hideChatPop();
+      else showChatPop();
+    };
+    $('chatMask').onclick = () => hideChatPop();
+    $('quickChats').onclick = (e) => {
+      const chip = e.target.closest('.quick-chip');
+      if (!chip) return;
+      sfx()?.click();
+      const list = window.QUICK_CHATS || [];
+      const i = Number(chip.dataset.i);
+      sendChatText(list[i] || chip.textContent || '', true);
+    };
+
+    // 积分榜：左侧小浮层
+    $('btnRank').onclick = () => {
+      sfx()?.click();
+      state.showRank = !state.showRank;
+      if (state.showRank) {
+        hideChatPop();
+        renderRank();
+        show($('rankPanel'));
+      } else {
+        hide($('rankPanel'));
+      }
+    };
+
+    $('btnSendChat').onclick = () => {
+      sfx()?.click();
+      sendChatText($('chatText').value);
+    };
+    $('chatText').onkeydown = (e) => {
+      if (e.key === 'Enter') $('btnSendChat').click();
+    };
+
+    $('seats').onclick = (e) => {
+      const rm = e.target.closest('[data-rm-bot]');
+      if (rm) {
+        sfx()?.click();
+        const seat = Number(rm.dataset.rmBot);
+        if (Number.isFinite(seat) && confirm('确定移除该机器人？')) {
+          send({ type: 'remove_bot', seat });
+        }
+        return;
+      }
+      const seatEl = e.target.closest('.seat[data-seat]');
+      if (!seatEl || !state.room) return;
+      const seat = Number(seatEl.dataset.seat);
+      if (seat === state.room.yourSeat) return;
+      const target = state.room.seats.find((s) => s.seat === seat);
+      if (!target) return;
+      sfx()?.click();
+      showPropPop(seat, target.name, seatEl);
+    };
+    $('propMask').onclick = () => hidePropPop();
+    $('propGrid').onclick = (e) => {
+      const item = e.target.closest('.prop-item');
+      if (!item || state.propTarget == null) return;
+      sfx()?.click();
+      send({ type: 'throw_prop', toSeat: state.propTarget, prop: item.dataset.id });
+      hidePropPop();
+    };
+    $('btnCloseResult').onclick = () => { sfx()?.click(); hide($('modalResult')); };
+  }
+
+  bind();
+  try { sfx()?.preload(); } catch (_) {}
+  syncOrientationClass();
+
+  // 横竖屏切换：解锁方向 + 重排座位
+  let orientTimer = null;
+  function onOrientChange() {
+    unlockOrientation();
+    syncOrientationClass();
+    clearTimeout(orientTimer);
+    orientTimer = setTimeout(() => {
+      if (!$('table').classList.contains('hidden') && state.room) {
+        renderTable();
+      }
+    }, 120);
+  }
+  window.addEventListener('orientationchange', onOrientChange);
+  window.addEventListener('resize', onOrientChange);
+  document.addEventListener('fullscreenchange', () => {
+    unlockOrientation();
+    syncOrientationClass();
+    updateFsButtons();
+  });
+  document.addEventListener('webkitfullscreenchange', () => {
+    unlockOrientation();
+    syncOrientationClass();
+    updateFsButtons();
+  });
+
+  // 恢复沉浸偏好；独立主屏幕打开默认沉浸
+  if (localStorage.getItem('pok_immersive') === '1' || isStandalone()) {
+    setImmersive(true);
+  }
+  updateFsButtons();
+
+  // iOS 需用户手势后解锁音频 + 语音
+  document.addEventListener('touchstart', function unlock() {
+    try { window.Sfx?.unlock?.(); } catch (_) {}
+    try {
+      if (window.speechSynthesis) {
+        const u = new SpeechSynthesisUtterance('');
+        u.volume = 0;
+        speechSynthesis.speak(u);
+        speechSynthesis.cancel();
+      }
+    } catch (_) {}
+    document.removeEventListener('touchstart', unlock);
+  }, { once: true });
+
+  connect().then(() => send({ type: 'list_rooms' })).catch(() => scheduleReconnect('boot'));
+  setInterval(() => { if (state.connected) send({ type: 'ping' }); }, 20000);
+  setInterval(tickCountdown, 200);
+
+  // 切后台回来自动重连（手机高频场景）
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (!state.connected) scheduleReconnect('visible');
+      else send({ type: 'ping' });
+    }
+  });
+  window.addEventListener('online', () => scheduleReconnect('online'));
+  window.addEventListener('pageshow', () => {
+    if (!state.connected) scheduleReconnect('pageshow');
+  });
+})();
+
+  </script>
 </body>
 </html>

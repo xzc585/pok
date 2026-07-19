@@ -17,6 +17,8 @@ class PlayerAvatar extends StatelessWidget {
   final String? localPath;
   final double size;
   final bool offline;
+  /// null=不显示麦克风角标；true=开麦；false=闭麦
+  final bool? micOn;
   final VoidCallback? onTap;
 
   const PlayerAvatar({
@@ -26,6 +28,7 @@ class PlayerAvatar extends StatelessWidget {
     this.localPath,
     this.size = 40,
     this.offline = false,
+    this.micOn,
     this.onTap,
   });
 
@@ -91,8 +94,37 @@ class PlayerAvatar extends StatelessWidget {
         child: face,
       ),
     );
-    if (onTap == null) return child;
-    return GestureDetector(onTap: onTap, child: child);
+    Widget body = child;
+    if (micOn != null) {
+      body = Stack(
+        clipBehavior: Clip.none,
+        children: [
+          child,
+          Positioned(
+            right: -2,
+            bottom: -2,
+            child: Container(
+              width: size * 0.42,
+              height: size * 0.42,
+              decoration: BoxDecoration(
+                color: micOn!
+                    ? const Color(0xFF2E7D32)
+                    : const Color(0xFF424242),
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF0D1A14), width: 1),
+              ),
+              child: Icon(
+                micOn! ? Icons.mic : Icons.mic_off,
+                size: size * 0.28,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    if (onTap == null) return body;
+    return GestureDetector(onTap: onTap, child: body);
   }
 }
 

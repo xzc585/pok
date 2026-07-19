@@ -492,6 +492,10 @@ export class PokerEngine {
   }
 
   private awardFoldWin(winner: SeatPlayer): void {
+    // 提前结束也发完 5 张公共牌，方便围观/复盘
+    while (this.communityCards.length < 5 && this.deck.length >= 2) {
+      this.dealCommunity(1);
+    }
     const pot = this.seats.reduce((s, p) => s + p.totalBet, 0);
     winner.chips += pot;
     for (const p of this.seats) {

@@ -47,6 +47,9 @@ describe('PokerEngine', () => {
     }
     assert.equal(e.phase, 'hand_over');
     assert.ok(e.lastResult);
+    // 提前弃牌结束也发满 5 张公共牌
+    assert.equal(e.communityCards.length, 5);
+    assert.equal(e.lastResult!.communityCards.length, 5);
     void other;
   });
 

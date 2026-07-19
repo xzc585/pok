@@ -280,6 +280,9 @@ class PokClient extends ChangeNotifier {
       });
   void startGame() => send({'type': 'start_game'});
   void ready() => send({'type': 'ready'});
+  /// 会话结束后表决：continue / new_game（须全员一致）
+  void sessionChoice(String choice) =>
+      send({'type': 'session_choice', 'choice': choice});
 
   void action(String action, {int? amount}) {
     final msg = <String, dynamic>{'type': 'action', 'action': action};
@@ -342,7 +345,7 @@ class PokClient extends ChangeNotifier {
   void throwProp(int toSeat, String prop) =>
       send({'type': 'throw_prop', 'toSeat': toSeat, 'prop': prop});
 
-  /// 破产小彩蛋：仅服务端在筹码为 0 时发放 100
+  /// 补筹：入座后随时 +100（服务端校验）
   void claimBrokeBonus() => send({'type': 'broke_bonus'});
 
   void clearError() {
@@ -415,6 +418,17 @@ class PokClient extends ChangeNotifier {
             liveChat
               ..clear()
               ..addAll(room!.chat);
+          }
+          micOnSeats
+            ..clear()
+            ..addAll(room!.seats.where((s) => s.micOn).map((s) => s.seat));
+          final listed = data['state'] is Map
+              ? (data['state'] as JsonMap)['micOnSeats'] as List?
+              : null;
+          if (listed != null) {
+            micOnSeats
+              ..clear()
+              ..addAll(listed.map((e) => e as int));
           }
           notifyListeners();
           break;

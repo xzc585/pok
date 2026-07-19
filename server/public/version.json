@@ -1,7 +1,8 @@
 {
-  "versionCode": 7,
-  "versionName": "1.4.0",
+  "versionCode": 14,
+  "versionName": "1.4.6",
   "apkUrl": "http://81.69.249.166:8080/app/pok-release.apk",
   "force": false,
-  "notes": "内置甜甜女声/清爽男声、本街累计加注上限、观战生涯榜、快捷语与开麦优化"
+  "sizeBytes": 142811190,
+  "notes": "开麦尾音垫+更高码率+收端抖动缓冲，减少吃字与断续"
 }

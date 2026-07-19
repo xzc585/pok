@@ -1,4 +1,4 @@
-/** 中文语音口播：系统声线 + 手机空列表时的合成档位回退 */
+/** 中文语音口播：系统 TTS 优先，失败则用云端音频（兼容小米/华为/QQ 等国产浏览器） */
 const Voice = (() => {
   let enabled = true;
   let last = '';
@@ -8,6 +8,12 @@ const Voice = (() => {
   let profile = null;
   /** @type {Array<object>} */
   let cachedProfiles = [];
+  /** @type {'auto'|'native'|'cloud'} */
+  let engine = 'auto';
+  let audioEl = null;
+  let audioUnlocked = false;
+  /** @type {Promise<void>} */
+  let playChain = Promise.resolve();
 
   const KNOWN = [
     [/ting-?ting|婷婷/i, '婷婷（女声）', 'female'],
@@ -26,13 +32,21 @@ const Voice = (() => {
 
   /** 手机浏览器常拿不到 getVoices，仍保证下拉可选并可朗读 */
   const FALLBACKS = [
-    { key: 'zh_f_0', label: '女声1', gender: 'female', pitch: 1.12, rate: 0.95 },
-    { key: 'zh_f_1', label: '女声2', gender: 'female', pitch: 1.25, rate: 0.98 },
-    { key: 'zh_f_2', label: '女声3（软）', gender: 'female', pitch: 1.18, rate: 0.9 },
-    { key: 'zh_m_0', label: '男声1', gender: 'male', pitch: 0.88, rate: 0.95 },
-    { key: 'zh_m_1', label: '男声2', gender: 'male', pitch: 0.75, rate: 0.92 },
-    { key: 'zh_m_2', label: '男声3（沉）', gender: 'male', pitch: 0.68, rate: 0.9 },
+    { key: 'zh_f_0', label: '女声1', gender: 'female', pitch: 1.12, rate: 0.95, per: 0 },
+    { key: 'zh_f_1', label: '女声2', gender: 'female', pitch: 1.25, rate: 0.98, per: 4 },
+    { key: 'zh_f_2', label: '女声3（软）', gender: 'female', pitch: 1.18, rate: 0.9, per: 0 },
+    { key: 'zh_m_0', label: '男声1', gender: 'male', pitch: 0.88, rate: 0.95, per: 1 },
+    { key: 'zh_m_1', label: '男声2', gender: 'male', pitch: 0.75, rate: 0.92, per: 3 },
+    { key: 'zh_m_2', label: '男声3（沉）', gender: 'male', pitch: 0.68, rate: 0.9, per: 1 },
   ];
+
+  function hasNativeTts() {
+    try {
+      return !!(window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined');
+    } catch (_) {
+      return false;
+    }
+  }
 
   function storageKey() { return 'pok_tts_voice_v2'; }
   function loadSaved() {
@@ -41,7 +55,7 @@ const Voice = (() => {
   function saveProfile(p) {
     try {
       localStorage.setItem(storageKey(), JSON.stringify({
-        key: p.key, uri: p.uri, gender: p.gender, pitch: p.pitch, rate: p.rate,
+        key: p.key, uri: p.uri, gender: p.gender, pitch: p.pitch, rate: p.rate, per: p.per,
       }));
     } catch (_) {}
   }
@@ -71,7 +85,7 @@ const Voice = (() => {
   }
 
   function listSystemVoices() {
-    if (!window.speechSynthesis) return [];
+    if (!hasNativeTts()) return [];
     try {
       return speechSynthesis.getVoices() || [];
     } catch (_) {
@@ -104,6 +118,7 @@ const Voice = (() => {
       id: f.key,
       pitch: f.pitch,
       rate: f.rate,
+      per: f.per,
       fallback: true,
     }));
   }
@@ -126,6 +141,7 @@ const Voice = (() => {
         : gender === 'male'
           ? `zh_m_${counters.m - 1}`
           : `zh_u_${counters.u - 1}`;
+      const fb = FALLBACKS.find((x) => x.key === key) || FALLBACKS[0];
       return {
         voice: v,
         uri: voiceUri(v),
@@ -137,10 +153,10 @@ const Voice = (() => {
         id: v.voiceURI || '',
         pitch: gender === 'male' ? 0.9 : 1.08,
         rate: 0.95,
+        per: fb.per,
         fallback: false,
       };
     });
-    // 系统音色很少时补合成档，保证至少有几项可选
     cachedProfiles = sys.length >= 2 ? sys : sys.concat(buildFallbackProfiles());
     return cachedProfiles;
   }
@@ -172,6 +188,7 @@ const Voice = (() => {
       pitch: hit.pitch,
       rate: hit.rate,
       uri: hit.uri,
+      per: hit.per != null ? hit.per : 0,
     };
     saveProfile(hit);
   }
@@ -198,6 +215,7 @@ const Voice = (() => {
     profile = {
       key: hit.key, name: hit.name, locale: hit.locale, id: hit.id,
       gender: hit.gender, pitch: hit.pitch, rate: hit.rate, uri: hit.uri,
+      per: hit.per != null ? hit.per : 0,
     };
     saveProfile(hit);
     return true;
@@ -247,44 +265,220 @@ const Voice = (() => {
     return profiles.find((p) => profile && p.key === profile.key) || profiles[0];
   }
 
+  function ensureAudio() {
+    if (!audioEl) {
+      audioEl = new Audio();
+      audioEl.preload = 'auto';
+      audioEl.setAttribute('playsinline', 'true');
+      audioEl.setAttribute('webkit-playsinline', 'true');
+    }
+    return audioEl;
+  }
+
   function unlock() {
-    if (!window.speechSynthesis) return;
+    // 解锁系统 TTS
+    if (hasNativeTts()) {
+      try {
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(' ');
+        u.lang = 'zh-CN';
+        u.volume = 0;
+        speechSynthesis.speak(u);
+        speechSynthesis.cancel();
+      } catch (_) {}
+    }
+    // 解锁 HTMLAudio（国产浏览器播云端 TTS 必需）
     try {
-      // 部分手机必须先 speak 空/短句才开放声线列表
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(' ');
-      u.lang = 'zh-CN';
-      u.volume = 0;
-      speechSynthesis.speak(u);
-      speechSynthesis.cancel();
+      const a = ensureAudio();
+      a.muted = true;
+      a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
+      const p = a.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          a.pause();
+          a.muted = false;
+          audioUnlocked = true;
+        }).catch(() => {
+          a.muted = false;
+        });
+      } else {
+        a.muted = false;
+        audioUnlocked = true;
+      }
     } catch (_) {}
+  }
+
+  function spdFromRate(rate) {
+    const r = Number(rate) || 0.95;
+    // 百度 spd 0-15，常用 3-7
+    return Math.max(1, Math.min(9, Math.round(3 + (1.2 - r) * 8)));
+  }
+
+  function ttsHostBase() {
+    // 与牌局同一服务器，避免跨域/热链拦截
+    try {
+      if (location.protocol.startsWith('http') && location.hostname && location.hostname !== 'localhost') {
+        return `${location.protocol}//${location.host}`;
+      }
+    } catch (_) {}
+    return 'http://81.69.249.166:8080';
+  }
+
+  function cloudUrls(text, per, rate) {
+    const t = String(text || '').slice(0, 80);
+    const q = encodeURIComponent(t);
+    const spd = spdFromRate(rate);
+    const speaker = per == null ? 0 : per;
+    const base = ttsHostBase();
+    return [
+      // 自家服务器中转（小米/华为/QQ 最稳）
+      `${base}/tts?text=${q}&per=${speaker}&spd=${spd}`,
+      // 直连兜底
+      `https://tts.baidu.com/text2audio?lan=zh&ie=UTF-8&spd=${spd}&per=${speaker}&source=web&text=${q}`,
+      `https://dict.youdao.com/dictvoice?audio=${q}&le=zh`,
+    ];
+  }
+
+  function mixTtsVolume() {
+    const vc = window.VoiceChat;
+    // 开麦中 / 有人说话 / 正在收听开麦 → 口播压小，开麦更大声
+    const busy = !!(vc?.isOn?.()
+      || vc?.isMixing?.()
+      || vc?.hasIncoming?.()
+      || ((vc?.speakingSeats?.() || []).length > 0));
+    return busy ? 0.38 : 1;
+  }
+
+  function playUrl(url, vol) {
+    return new Promise((resolve, reject) => {
+      const a = ensureAudio();
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        a.onended = null;
+        a.onerror = null;
+        a.oncanplaythrough = null;
+        if (ok) resolve();
+        else reject(new Error('audio fail'));
+      };
+      try { a.pause(); } catch (_) {}
+      a.muted = false;
+      a.volume = typeof vol === 'number' ? vol : 1;
+      a.src = url;
+      a.onended = () => finish(true);
+      a.onerror = () => finish(false);
+      const p = a.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          audioUnlocked = true;
+        }).catch(() => finish(false));
+      }
+      // 过短句兜底
+      setTimeout(() => {
+        if (!done && a.readyState >= 2 && !a.paused) {
+          /* still playing */
+        } else if (!done && a.ended) finish(true);
+      }, 80);
+      setTimeout(() => {
+        if (!done) finish(a.currentTime > 0 || !a.paused);
+      }, 8000);
+    });
+  }
+
+  async function speakCloud(text, opts) {
+    const p = (opts && opts.profile) || profile;
+    const per = (opts && opts.per != null)
+      ? opts.per
+      : (p && p.per != null ? p.per : ((p && p.gender === 'male') ? 1 : 0));
+    const rate = (opts && opts.rate) || (p && p.rate) || 0.95;
+    const vol = (opts && typeof opts.volume === 'number') ? opts.volume : mixTtsVolume();
+    const urls = cloudUrls(text, per, rate);
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        await playUrl(url, vol);
+        engine = 'cloud';
+        return true;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    try { console.warn('cloud tts failed', lastErr); } catch (_) {}
+    return false;
+  }
+
+  function speakNative(text, opts) {
+    return new Promise((resolve) => {
+      if (!hasNativeTts()) {
+        resolve(false);
+        return;
+      }
+      try {
+        if (!listSystemVoices().length) {
+          try { speechSynthesis.getVoices(); } catch (_) {}
+        }
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        const p = (opts && opts.profile) || null;
+        const v = (opts && opts.voice) || (p && p.voice) || current;
+        u.lang = (v && v.lang) || (p && p.locale) || (opts && opts.locale) || 'zh-CN';
+        u.rate = (opts && opts.rate) || (p && p.rate) || (profile && profile.rate) || 0.95;
+        u.pitch = (opts && opts.pitch) || (p && p.pitch) || (profile && profile.pitch) || 1.05;
+        u.volume = (opts && typeof opts.volume === 'number') ? opts.volume : mixTtsVolume();
+        if (v) u.voice = v;
+        let started = false;
+        let settled = false;
+        const done = (ok) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
+        u.onstart = () => { started = true; };
+        u.onend = () => { engine = 'native'; done(true); };
+        u.onerror = () => done(false);
+        speechSynthesis.speak(u);
+        // 国产壳浏览器常“假支持”：有 API 但不发声
+        setTimeout(() => {
+          if (!started) {
+            try { speechSynthesis.cancel(); } catch (_) {}
+            done(false);
+          }
+        }, 900);
+      } catch (_) {
+        resolve(false);
+      }
+    });
   }
 
   function speak(text, force, opts) {
     if (!enabled || !text) return;
-    if (!window.speechSynthesis) {
-      try { console.warn('speechSynthesis unavailable'); } catch (_) {}
-      return;
-    }
     if (!force && last === text) return;
     last = text;
-    try {
-      if (!profile) applySavedOrDefault();
-      // 再刷一次，避免 iOS 首次仍为空
-      if (!listSystemVoices().length) {
-        try { speechSynthesis.getVoices(); } catch (_) {}
+    if (!profile) applySavedOrDefault();
+
+    playChain = playChain.then(async () => {
+      const vc = window.VoiceChat;
+      const nextOpts = Object.assign({}, opts || {}, { volume: mixTtsVolume() });
+      try {
+        // 标记混音：开麦保持大音量，口播用较小 volume
+        if (typeof vc?.duckPlayback === 'function') vc.duckPlayback();
+        else if (typeof vc?.holdPlayback === 'function') vc.holdPlayback();
+        nextOpts.volume = mixTtsVolume();
+        if (engine === 'cloud' || !hasNativeTts()) {
+          await speakCloud(text, nextOpts);
+          return;
+        }
+        const ok = await speakNative(text, nextOpts);
+        if (!ok) {
+          engine = 'cloud';
+          await speakCloud(text, nextOpts);
+        }
+      } finally {
+        if (typeof vc?.unduckPlayback === 'function') vc.unduckPlayback();
+        else if (typeof vc?.releasePlayback === 'function') vc.releasePlayback();
       }
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      const p = (opts && opts.profile) || null;
-      const v = (opts && opts.voice) || (p && p.voice) || current;
-      u.lang = (v && v.lang) || (p && p.locale) || (opts && opts.locale) || 'zh-CN';
-      u.rate = (opts && opts.rate) || (p && p.rate) || (profile && profile.rate) || 0.95;
-      u.pitch = (opts && opts.pitch) || (p && p.pitch) || (profile && profile.pitch) || 1.05;
-      u.volume = 1;
-      if (v) u.voice = v;
-      speechSynthesis.speak(u);
-    } catch (_) {}
+    }).catch(() => {});
   }
 
   function speakAs(text, meta) {
@@ -319,23 +513,30 @@ const Voice = (() => {
     applySavedOrDefault();
   }
 
+  function supportHint() {
+    if (hasNativeTts() && engine !== 'cloud') {
+      return '可用系统播报；若无声会自动改用网络语音';
+    }
+    return '当前浏览器用网络语音播报（小米/华为/QQ 等可用）';
+  }
+
   function boot() {
     cachedProfiles = buildFallbackProfiles();
     applySavedOrDefault();
-    if (!window.speechSynthesis) {
-      return;
-    }
-    refreshVoices();
+    if (!hasNativeTts()) engine = 'cloud';
+    else refreshVoices();
     const onVoices = () => {
       refreshVoices();
       try {
         if (typeof window.__pokOnVoicesReady === 'function') window.__pokOnVoicesReady();
       } catch (_) {}
     };
-    try { speechSynthesis.onvoiceschanged = onVoices; } catch (_) {}
-    // iOS / Android WebView 常延迟填充
-    [0, 200, 600, 1500, 3000, 6000].forEach((ms) => setTimeout(onVoices, ms));
-    // 首次用户点击时解锁（挂到 document，避免漏绑）
+    if (hasNativeTts()) {
+      try { speechSynthesis.onvoiceschanged = onVoices; } catch (_) {}
+      [0, 200, 600, 1500, 3000, 6000].forEach((ms) => setTimeout(onVoices, ms));
+    } else {
+      setTimeout(onVoices, 0);
+    }
     const once = () => {
       unlock();
       onVoices();
@@ -351,6 +552,7 @@ const Voice = (() => {
   return {
     get enabled() { return enabled; },
     set enabled(v) { enabled = !!v; },
+    get engine() { return engine; },
     get currentLabel() {
       const ui = getVoicesForUi().find((v) => v.selected);
       return ui ? ui.label : '女声1';
@@ -363,6 +565,8 @@ const Voice = (() => {
     preview,
     unlock,
     refreshVoices,
+    supportHint,
+    hasNativeTts,
     speak,
     action,
     yourTurn: () => speak('轮到你了', true),

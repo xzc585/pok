@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
@@ -11,29 +9,118 @@ import 'package:record/record.dart';
 
 import '../net/ws_client.dart';
 
-/// 房间开麦：分片录音经 WebSocket 转发（降噪/降码率，与 H5 VoiceChat 对齐）
+/// 房间开麦：完整分片录音经 WebSocket 转发；与口播可同时（口播时开麦声压低）
 class VoiceRoom {
   VoiceRoom._();
   static final VoiceRoom instance = VoiceRoom._();
 
   static const _cfg = RecordConfig(
     encoder: AudioEncoder.aacLc,
-    bitRate: 12000,
-    sampleRate: 16000,
+    bitRate: 48000,
+    sampleRate: 24000,
     numChannels: 1,
+    autoGain: true,
+    echoCancel: true,
+    noiseSuppress: true,
+    androidConfig: AndroidRecordConfig(
+      // 通话源 + 降噪；legacy 更稳定地 flush 尾帧
+      useLegacy: true,
+      audioSource: AndroidAudioSource.voiceCommunication,
+    ),
   );
+
+  /// 分片时长（不含尾音垫）
+  static const _chunkMs = 1200;
+  /// 切段/闭麦前多录一段，避免最后一个字被 AAC stop 吃掉
+  static const _trailMs = 320;
+  static const _minBytes = 400;
+  static const _maxBytes = 120000;
+  static const _playTimeoutMs = 2800;
+  /// 收端抖动缓冲：先攒 1～2 片再播，减少断续
+  static const _jitterChunks = 2;
+  static const _jitterWaitMs = 380;
+
+  /// 开麦收听保持偏大；与口播同时时也保持大音量（口播侧压低）
+  static const _volNormal = 1.0;
+  static const _volWithTts = 1.0;
 
   final AudioRecorder _rec = AudioRecorder();
   final AudioPlayer _player = AudioPlayer();
   bool micOn = false;
-  Timer? _tick;
-  PokClient? _client;
   bool _chunkBusy = false;
   bool _playBusy = false;
+  bool _playPrimed = false;
   final List<(String, String)> _playQ = [];
+  String? _recPath;
+  Directory? _tmpDir;
+  int _recSeq = 0;
+  StreamSubscription<void>? _completeSub;
+  int _duckCount = 0;
+  bool _audioReady = false;
+  Timer? _chunkTimer;
+  Timer? _jitterTimer;
+  PokClient? _client;
+
+  double get _vol => _duckCount > 0 ? _volWithTts : _volNormal;
+  bool get isMixing => _duckCount > 0;
+  bool get hasIncoming => _playBusy || _playQ.isNotEmpty;
 
   void bind(PokClient client) {
     _client = client;
+  }
+
+  Future<void> _ensureAudio() async {
+    if (_audioReady) return;
+    try {
+      await _player.setReleaseMode(ReleaseMode.stop);
+      await _player.setVolume(_volNormal);
+      await _player.setPlayerMode(PlayerMode.mediaPlayer);
+      // 与口播混音，不独占音频焦点
+      await _player.setAudioContext(
+        AudioContext(
+          android: const AudioContextAndroid(
+            isSpeakerphoneOn: true,
+            stayAwake: false,
+            contentType: AndroidContentType.speech,
+            usageType: AndroidUsageType.assistanceSonification,
+            audioFocus: AndroidAudioFocus.none,
+          ),
+          iOS: AudioContextIOS(
+            category: AVAudioSessionCategory.playAndRecord,
+            options: const {
+              AVAudioSessionOptions.defaultToSpeaker,
+              AVAudioSessionOptions.allowBluetooth,
+              AVAudioSessionOptions.mixWithOthers,
+              AVAudioSessionOptions.duckOthers,
+            },
+          ),
+        ),
+      );
+      _audioReady = true;
+    } catch (e) {
+      debugPrint('voice_room audio ctx: $e');
+      _audioReady = true;
+    }
+  }
+
+  Future<Directory> _dir() async {
+    return _tmpDir ??= await getTemporaryDirectory();
+  }
+
+  String _nextRecPath(Directory dir) {
+    _recSeq++;
+    return '${dir.path}/pok_mic_$_recSeq.m4a';
+  }
+
+  /// 口播开始：压低开麦收听音量，录音/播放都不停
+  void beginTtsHold() {
+    _duckCount++;
+    unawaited(_player.setVolume(_vol));
+  }
+
+  void endTtsHold() {
+    _duckCount = _duckCount > 0 ? _duckCount - 1 : 0;
+    unawaited(_player.setVolume(_vol));
   }
 
   Future<bool> toggle() async {
@@ -45,6 +132,14 @@ class VoiceRoom {
     return true;
   }
 
+  void _armChunkTimer() {
+    _chunkTimer?.cancel();
+    if (!micOn) return;
+    _chunkTimer = Timer(const Duration(milliseconds: _chunkMs), () {
+      unawaited(_flushChunk(finalChunk: false));
+    });
+  }
+
   Future<void> start() async {
     if (micOn) return;
     final client = _client;
@@ -53,45 +148,69 @@ class VoiceRoom {
     if (!ok) {
       throw Exception('需要麦克风权限');
     }
-    final dir = await getTemporaryDirectory();
-    final path = '${dir.path}/pok_mic.m4a';
-    await _rec.start(_cfg, path: path);
+    await _ensureAudio();
+    final dir = await _dir();
+    _recPath = _nextRecPath(dir);
+    await _rec.start(_cfg, path: _recPath!);
     micOn = true;
     client.setMic(true);
-    _tick?.cancel();
-    // 稍长分片，减少切段噪声
-    _tick = Timer.periodic(const Duration(milliseconds: 550), (_) {
-      unawaited(_flushChunk(path));
-    });
+    _armChunkTimer();
   }
 
-  Future<void> _flushChunk(String path) async {
-    if (!micOn || _chunkBusy) return;
-    _chunkBusy = true;
+  Future<void> _sendFile(String path) async {
+    final file = File(path);
+    if (!await file.exists()) return;
+    final bytes = await file.readAsBytes();
     try {
-      final p = await _rec.stop();
-      if (p == null) return;
-      final file = File(p);
-      if (await file.exists()) {
-        final bytes = await file.readAsBytes();
-        // 过小基本是静音头；过大跳过防卡顿
-        if (bytes.length >= 900 &&
-            bytes.length < 28000 &&
-            _hasVoiceEnergy(bytes)) {
-          _client?.sendVoiceChunk(base64Encode(bytes), mime: 'audio/mp4');
-        }
+      await file.delete();
+    } catch (_) {}
+    if (bytes.length >= _minBytes && bytes.length < _maxBytes) {
+      _client?.sendVoiceChunk(base64Encode(bytes), mime: 'audio/mp4');
+    }
+  }
+
+  /// [finalChunk]=true 时闭麦：录完尾音后发送最后一片，不再重启
+  Future<void> _flushChunk({required bool finalChunk}) async {
+    if (_chunkBusy) return;
+    if (!micOn && !finalChunk) return;
+    final path = _recPath;
+    if (path == null) return;
+    _chunkBusy = true;
+    _chunkTimer?.cancel();
+    try {
+      // 尾音垫：切段/闭麦前再录一小段，避免末字被吃
+      await Future<void>.delayed(const Duration(milliseconds: _trailMs));
+      if (!finalChunk && !micOn) return;
+
+      String? stopped;
+      try {
+        stopped = await _rec.stop();
+      } catch (e) {
+        debugPrint('voice_room stop: $e');
+      }
+
+      // 尽快开下一段，缩短边界空洞
+      if (!finalChunk && micOn) {
         try {
-          await file.delete();
-        } catch (_) {}
+          final dir = await _dir();
+          _recPath = _nextRecPath(dir);
+          await _rec.start(_cfg, path: _recPath!);
+          _armChunkTimer();
+        } catch (e) {
+          debugPrint('voice_room restart: $e');
+        }
       }
-      if (micOn) {
-        await _rec.start(_cfg, path: path);
-      }
+
+      final sendPath = stopped ?? path;
+      await _sendFile(sendPath);
     } catch (e) {
       debugPrint('voice_room tick: $e');
-      if (micOn) {
+      if (!finalChunk && micOn) {
         try {
-          await _rec.start(_cfg, path: path);
+          final dir = await _dir();
+          _recPath = _nextRecPath(dir);
+          await _rec.start(_cfg, path: _recPath!);
+          _armChunkTimer();
         } catch (_) {}
       }
     } finally {
@@ -99,68 +218,81 @@ class VoiceRoom {
     }
   }
 
-  /// AAC 粗略能量门：跳过近静音块（减小嘶嘶）
-  bool _hasVoiceEnergy(List<int> bytes) {
-    if (bytes.length < 64) return false;
-    // 跳过文件头，抽样看后半段方差
-    final start = min(bytes.length ~/ 3, bytes.length - 32);
-    var sum = 0;
-    var sum2 = 0;
-    var n = 0;
-    for (var i = start; i < bytes.length; i += 3) {
-      final v = bytes[i];
-      sum += v;
-      sum2 += v * v;
-      n++;
+  Future<void> stop() async {
+    _chunkTimer?.cancel();
+    _chunkTimer = null;
+    if (!micOn) {
+      try {
+        await _rec.stop();
+      } catch (_) {}
+      return;
     }
-    if (n < 8) return false;
-    final mean = sum / n;
-    final variance = sum2 / n - mean * mean;
-    return variance > 180; // 经验阈值：静音 AAC 方差很低
+    // 先落尾音并发送最后一片，再标闭麦
+    await _flushChunk(finalChunk: true);
+    micOn = false;
+    _recPath = null;
+    _client?.setMic(false);
   }
 
-  Future<void> stop() async {
-    _tick?.cancel();
-    _tick = null;
-    micOn = false;
-    try {
-      await _rec.stop();
-    } catch (_) {}
-    _client?.setMic(false);
+  void _kickPlay() {
+    if (_playBusy) return;
+    if (_playQ.isEmpty) return;
+    if (_playPrimed || _playQ.length >= _jitterChunks) {
+      _jitterTimer?.cancel();
+      _jitterTimer = null;
+      unawaited(_drainPlay());
+      return;
+    }
+    _jitterTimer?.cancel();
+    _jitterTimer = Timer(const Duration(milliseconds: _jitterWaitMs), () {
+      _jitterTimer = null;
+      if (!_playBusy && _playQ.isNotEmpty) unawaited(_drainPlay());
+    });
   }
 
   Future<void> playChunk(String b64, String mime) async {
     if (b64.isEmpty) return;
     _playQ.add((b64, mime));
-    if (_playQ.length > 4) {
-      _playQ.removeRange(0, _playQ.length - 4);
+    if (_playQ.length > 10) {
+      _playQ.removeRange(0, _playQ.length - 10);
     }
-    if (!_playBusy) unawaited(_drainPlay());
+    _kickPlay();
   }
 
   Future<void> _drainPlay() async {
     if (_playBusy) return;
     _playBusy = true;
+    _playPrimed = true;
     try {
+      await _ensureAudio();
       while (_playQ.isNotEmpty) {
         final (b64, mime) = _playQ.removeAt(0);
         try {
           final bytes = base64Decode(b64);
-          if (bytes.length < 400) continue;
-          final dir = await getTemporaryDirectory();
+          if (bytes.length < _minBytes) continue;
+          final dir = await _dir();
           final ext = mime.contains('webm')
               ? 'webm'
               : mime.contains('ogg')
                   ? 'ogg'
                   : 'm4a';
           final file = File(
-              '${dir.path}/pok_rx_${DateTime.now().millisecondsSinceEpoch}.$ext');
+              '${dir.path}/pok_rx_${DateTime.now().microsecondsSinceEpoch}.$ext');
           await file.writeAsBytes(Uint8List.fromList(bytes), flush: true);
-          await _player.stop();
-          await _player.setVolume(0.9);
+          await _player.setVolume(_vol);
+          final done = Completer<void>();
+          await _completeSub?.cancel();
+          _completeSub = _player.onPlayerComplete.listen((_) {
+            if (!done.isCompleted) done.complete();
+          });
+          // 不先 stop：直接切源，减少片间空洞
           await _player.play(DeviceFileSource(file.path));
-          // 等一小段避免叠放尖啸
-          await Future<void>.delayed(const Duration(milliseconds: 420));
+          await done.future.timeout(
+            const Duration(milliseconds: _playTimeoutMs),
+            onTimeout: () {},
+          );
+          await _completeSub?.cancel();
+          _completeSub = null;
           try {
             await file.delete();
           } catch (_) {}
@@ -170,6 +302,11 @@ class VoiceRoom {
       }
     } finally {
       _playBusy = false;
+      if (_playQ.isEmpty) {
+        _playPrimed = false;
+      } else {
+        unawaited(_drainPlay());
+      }
     }
   }
 }

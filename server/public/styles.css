@@ -159,6 +159,12 @@ input {
 }
 .advanced { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(201,162,39,.2); }
 .room-list { font-size: 13px; }
+.room-item .enter-label {
+  color: #81c784;
+  font-size: 13px;
+  font-weight: 700;
+  margin-top: 4px;
+}
 .room-item {
   padding: 10px 0;
   border-bottom: 1px solid rgba(255,255,255,.06);
@@ -300,12 +306,22 @@ input {
   word-break: break-all;
 }
 
+.av-wrap { position: relative; width: 38px; height: 38px; margin: 0 auto; }
 .av {
-  width: 38px; height: 38px; border-radius: 50%; margin: 0 auto;
+  width: 38px; height: 38px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   font-weight: 700; font-size: 12px; position: relative; overflow: hidden;
 }
 .av img { width: 100%; height: 100%; object-fit: cover; }
+.mic-dot {
+  position: absolute; right: -6px; top: -4px; z-index: 2;
+  width: 16px; height: 16px; border-radius: 50%;
+  font-size: 9px; line-height: 16px; text-align: center;
+  background: #424242; border: 1px solid #0d1a14;
+}
+.mic-dot.on { background: #2e7d32; }
+.mic-tag { font-size: 9px; color: #9aa; }
+.mic-tag.on { color: #81c784; }
 .badge-s {
   position: absolute; right: -5px; bottom: -2px;
   font-size: 9px; padding: 1px 3px; border-radius: 3px;
@@ -616,6 +632,24 @@ input {
   100% { opacity: 0; transform: translate(-50%,-50%) scale(1.8); }
 }
 
+.mic-status {
+  position: fixed;
+  left: 10px;
+  right: 58px;
+  bottom: 148px;
+  z-index: 39;
+  display: none;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(10, 26, 18, .88);
+  border: 1px solid rgba(201,162,39,.28);
+  color: #E8D5A3;
+  font-size: 11px;
+  line-height: 1.35;
+  max-height: 40px;
+  overflow: hidden;
+}
+#table:not(.hidden) .mic-status:not(.hidden) { display: block; }
 .mic-fab {
   position: fixed;
   right: 12px;

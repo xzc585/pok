@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 
@@ -68,12 +70,14 @@ class Sfx {
   }
 
   Future<void> prop(String prop) async {
-    await propThrow();
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    if (prop == 'flower' || prop == 'clap' || prop == 'beer') {
-      await propNice();
-    } else {
-      await propHit();
-    }
+    // 不 await 完整音效链，避免拖住后续 TTS；短延迟后交给语音队列
+    unawaited(propThrow());
+    Future<void>.delayed(const Duration(milliseconds: 220), () {
+      if (prop == 'flower' || prop == 'clap' || prop == 'beer') {
+        unawaited(propNice());
+      } else {
+        unawaited(propHit());
+      }
+    });
   }
 }

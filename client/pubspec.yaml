@@ -1,7 +1,7 @@
 name: pok_client
 description: ?????????
 publish_to: 'none'
-version: 1.4.0+7
+version: 1.4.6+14
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -19,6 +19,7 @@ dependencies:
   path: ^1.9.0
   package_info_plus: ^8.0.2
   open_filex: ^4.5.0
+  url_launcher: ^6.3.1
   record: 5.2.1
   sherpa_onnx: ^1.13.4
 
@@ -37,4 +38,3 @@ flutter:
     - assets/sounds/
     - assets/images/
     - assets/tts/vits-piper-zh_CN-xiao_ya-medium-int8/
-    - assets/tts/vits-piper-zh_CN-chaowen-medium-int8/

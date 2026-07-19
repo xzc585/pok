@@ -164,6 +164,7 @@ class SeatModel {
   final bool folded;
   final bool allIn;
   final bool connected;
+  final bool micOn;
   final bool isDealer;
   final bool isSmallBlind;
   final bool isBigBlind;
@@ -182,6 +183,7 @@ class SeatModel {
     required this.folded,
     required this.allIn,
     required this.connected,
+    this.micOn = false,
     required this.isDealer,
     required this.isSmallBlind,
     required this.isBigBlind,
@@ -201,6 +203,7 @@ class SeatModel {
         folded: json['folded'] as bool? ?? false,
         allIn: json['allIn'] as bool? ?? false,
         connected: json['connected'] as bool? ?? true,
+        micOn: json['micOn'] as bool? ?? false,
         isDealer: json['isDealer'] as bool? ?? false,
         isSmallBlind: json['isSmallBlind'] as bool? ?? false,
         isBigBlind: json['isBigBlind'] as bool? ?? false,
@@ -221,6 +224,7 @@ class RankingEntry {
   final bool isBot;
   final bool connected;
   final bool seated;
+  final int rebuyCount;
 
   const RankingEntry({
     required this.seat,
@@ -232,6 +236,7 @@ class RankingEntry {
     required this.isBot,
     required this.connected,
     required this.seated,
+    this.rebuyCount = 0,
   });
 
   factory RankingEntry.fromJson(Map<String, dynamic> json) => RankingEntry(
@@ -244,7 +249,37 @@ class RankingEntry {
         isBot: json['isBot'] as bool? ?? false,
         connected: json['connected'] as bool? ?? true,
         seated: json['seated'] as bool? ?? ((json['seat'] as int? ?? -1) >= 0),
+        rebuyCount: json['rebuyCount'] as int? ?? 0,
       );
+}
+
+class SessionEndVote {
+  final int seat;
+  final String name;
+  final String? choice;
+
+  const SessionEndVote({
+    required this.seat,
+    required this.name,
+    this.choice,
+  });
+
+  factory SessionEndVote.fromJson(Map<String, dynamic> json) => SessionEndVote(
+        seat: json['seat'] as int? ?? -1,
+        name: json['name'] as String? ?? '',
+        choice: json['choice'] as String?,
+      );
+
+  String get choiceLabel {
+    switch (choice) {
+      case 'continue':
+        return '准备继续';
+      case 'new_game':
+        return '开新一局';
+      default:
+        return '未选';
+    }
+  }
 }
 
 class ChatMessage {
@@ -347,6 +382,14 @@ class RoomState {
   final int actionTimeoutSec;
   final bool isSpectator;
   final int spectatorCount;
+  /** 真人筹码归零导致本会话结束（表决中） */
+  final bool sessionEnded;
+  final String? sessionEndedBy;
+  final List<SessionEndVote> sessionVotes;
+  final String? yourSessionChoice;
+  final bool sessionVoteMismatch;
+  final int yourRebuyCount;
+  final int maxRebuys;
 
   const RoomState({
     required this.roomCode,
@@ -370,6 +413,13 @@ class RoomState {
     this.actionTimeoutSec = 30,
     this.isSpectator = false,
     this.spectatorCount = 0,
+    this.sessionEnded = false,
+    this.sessionEndedBy,
+    this.sessionVotes = const [],
+    this.yourSessionChoice,
+    this.sessionVoteMismatch = false,
+    this.yourRebuyCount = 0,
+    this.maxRebuys = 10,
   });
 
   factory RoomState.fromJson(Map<String, dynamic> json) {
@@ -416,6 +466,15 @@ class RoomState {
       actionTimeoutSec: json['actionTimeoutSec'] as int? ?? 30,
       isSpectator: json['isSpectator'] as bool? ?? false,
       spectatorCount: json['spectatorCount'] as int? ?? 0,
+      sessionEnded: json['sessionEnded'] as bool? ?? false,
+      sessionEndedBy: json['sessionEndedBy'] as String?,
+      sessionVotes: (json['sessionVotes'] as List? ?? [])
+          .map((e) => SessionEndVote.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      yourSessionChoice: json['yourSessionChoice'] as String?,
+      sessionVoteMismatch: json['sessionVoteMismatch'] as bool? ?? false,
+      yourRebuyCount: json['yourRebuyCount'] as int? ?? 0,
+      maxRebuys: json['maxRebuys'] as int? ?? 10,
     );
   }
 

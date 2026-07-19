@@ -223,26 +223,6 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _doReconnect({bool force = false}) async {
-    await _run(() async {
-      if (_nameCtrl.text.trim().isEmpty || _roomCtrl.text.trim().isEmpty) {
-        throw Exception('重连需要：昵称 + 房间号');
-      }
-      await _persistBeforeEnter();
-      // 手动重连：先断开再连，避免旧连接卡住
-      if (widget.client.connected) {
-        await widget.client.disconnect(keepSession: true);
-      }
-      await _ensureConnected();
-      widget.client.reconnectRoom(
-        _roomCtrl.text.trim(),
-        _nameCtrl.text.trim(),
-        force: force,
-      );
-      await _waitRoom();
-    });
-  }
-
   Future<void> _showOnlineRooms() async {
     if (_nameCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -352,37 +332,33 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
     widget.client.clearRoomList();
   }
 
+  String _onlineRoomActionLabel(RoomListItem r) {
+    final midHand = r.phase != 'waiting' && r.phase != 'hand_over';
+    if (midHand) return '观战';
+    if (!r.joinable) return '观战';
+    return '加入';
+  }
+
   Widget _onlineRoomTile(BuildContext sheetCtx, RoomListItem r) {
+    final action = _onlineRoomActionLabel(r);
     return Material(
       color: const Color(0xFF1A2E24),
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: r.joinable
-            ? () async {
-                Sfx.instance.click();
-                Navigator.pop(sheetCtx);
-                _roomCtrl.text = r.roomCode;
-                LocalPrefs.instance.lastRoomCode = r.roomCode;
-                await _run(() async {
-                  await _persistBeforeEnter();
-                  await _ensureConnected();
-                  widget.client.joinRoom(r.roomCode, _nameCtrl.text.trim());
-                  await _waitRoom();
-                });
-              }
-            : () {
-                Sfx.instance.click();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      r.playerCount >= r.maxSeats
-                          ? '房间已满'
-                          : '牌局进行中，可用房间号+昵称重连，或等本局结束再加入',
-                    ),
-                  ),
-                );
-              },
+        onTap: () async {
+          Sfx.instance.click();
+          Navigator.pop(sheetCtx);
+          _roomCtrl.text = r.roomCode;
+          LocalPrefs.instance.lastRoomCode = r.roomCode;
+          await _run(() async {
+            await _persistBeforeEnter();
+            await _ensureConnected();
+            // 服务端按昵称自动：重连 / 入座 / 观战
+            widget.client.joinRoom(r.roomCode, _nameCtrl.text.trim());
+            await _waitRoom();
+          });
+        },
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
@@ -428,11 +404,11 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                 ),
               ),
               Text(
-                r.joinable ? '加入' : '旁观中',
+                action,
                 style: GoogleFonts.notoSansSc(
-                  color: r.joinable
+                  color: action == '加入'
                       ? const Color(0xFF81C784)
-                      : const Color(0xFF90A4AE),
+                      : const Color(0xFF90CAF9),
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -503,7 +479,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 Text(
-                  '德州扑克 · 昵称已记住 · 可一键重连',
+                  '德州扑克 · 昵称已记住 · 加入即自动回座/观战',
                   textAlign: TextAlign.center,
                   style: GoogleFonts.notoSansSc(
                     color: const Color(0xFFB8C9B0),
@@ -531,7 +507,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                 ),
                 _field(_nameCtrl, '昵称（自动记住）', '下次打开仍是这个昵称'),
                 const SizedBox(height: 10),
-                _field(_roomCtrl, '房间号（自动记住上次）', '加入 / 重连时填写'),
+                _field(_roomCtrl, '房间号（自动记住上次）', '加入房间时填写'),
                 const SizedBox(height: 12),
                 _voicePicker(),
                 const SizedBox(height: 8),
@@ -553,22 +529,6 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                   _field(_maxRaiseCtrl, '单次加注上限（默认200）', '200'),
                 ],
                 const SizedBox(height: 18),
-                // 手动重连放显眼位置
-                ElevatedButton.icon(
-                  onPressed: _busy ? null : () => _doReconnect(),
-                  icon: const Icon(Icons.refresh),
-                  label: Text(_busy ? '重连中…' : '手动重连进房'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2E7D32),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                    textStyle: GoogleFonts.notoSansSc(
-                        fontWeight: FontWeight.w700, fontSize: 16),
-                  ),
-                ),
-                const SizedBox(height: 10),
                 ElevatedButton(
                   onPressed: _busy
                       ? null
@@ -600,6 +560,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                             }
                             await _persistBeforeEnter();
                             await _ensureConnected();
+                            // 服务端自动：同名重连 / 牌局中观战 / 空位入座
                             widget.client.joinRoom(
                               _roomCtrl.text.trim(),
                               _nameCtrl.text.trim(),
@@ -607,27 +568,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                             await _waitRoom();
                           }),
                   style: _outlineBtn(),
-                  child: const Text('加入房间（入座）'),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(() async {
-                            if (_nameCtrl.text.trim().isEmpty ||
-                                _roomCtrl.text.trim().isEmpty) {
-                              throw Exception('请输入昵称和房间号');
-                            }
-                            await _persistBeforeEnter();
-                            await _ensureConnected();
-                            widget.client.spectateRoom(
-                              _roomCtrl.text.trim(),
-                              _nameCtrl.text.trim(),
-                            );
-                            await _waitRoom();
-                          }),
-                  style: _outlineBtn(),
-                  child: const Text('观战房间（牌局中也可进）'),
+                  child: const Text('加入房间'),
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
@@ -638,7 +579,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '昵称会保存在本机；全员离线满 5 分钟房间自动销毁，有人在线则保留。',
+                  '加入时自动：同名回座/顶号、牌局中观战、有空位则入座。全员离线满 5 分钟房间销毁。',
                   textAlign: TextAlign.center,
                   style: GoogleFonts.notoSansSc(
                     color: const Color(0xFF8FA88E),

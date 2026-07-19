@@ -307,6 +307,8 @@
           }
           state.wasMyTurn = myTurn;
 
+          window.VoiceChat?.syncSpeaking?.(state.room.seats);
+          updateMicStatusBar();
           if (state.expectingTable) {
             state.expectingTable = false;
             sfx()?.join();
@@ -337,7 +339,13 @@
         break;
       case 'mic':
         window.VoiceChat?.onMicState(data.seat, !!data.on);
+        if (state.room?.seats) {
+          const seat = state.room.seats.find((s) => s.seat === data.seat);
+          if (seat) seat.micOn = !!data.on;
+        }
         updateMicButton();
+        updateMicStatusBar();
+        if (!$('table').classList.contains('hidden')) renderSeatsOnly();
         break;
       case 'voice_chunk':
         if (data.seat !== state.room?.yourSeat) {
@@ -628,15 +636,24 @@
 
       const rmBot = (room.isHost && s.isBot && room.isWaiting)
         ? `<button type="button" class="rm-bot" data-rm-bot="${real}">删AI</button>` : '';
+      const speaking = window.VoiceChat?.speakingSeats?.() || [];
+      const micOn = !s.isBot && (s.micOn || speaking.includes(real)
+        || (real === room.yourSeat && window.VoiceChat?.isOn?.()));
+      const micDot = s.isBot ? ''
+        : `<span class="mic-dot ${micOn ? 'on' : 'off'}" title="${micOn ? '开麦' : '闭麦'}">${micOn ? '🎤' : '🔇'}</span>`;
       html += `<div class="seat${turn}${folded}" style="left:${pos.left}%;top:${pos.top}%;" data-seat="${real}">
         <div class="seat-stack">
           ${bubble}
           ${cdEl}
-          <div class="av" style="background:${color}">${src ? `<img src="${src}" alt="">` : (s.avatarId + 1)}
-            ${s.isDealer ? '<span class="badge-s">D</span>' : ''}
+          <div class="av-wrap">
+            <div class="av" style="background:${color}">${src ? `<img src="${src}" alt="">` : (s.avatarId + 1)}
+              ${s.isDealer ? '<span class="badge-s">D</span>' : ''}
+            </div>
+            ${micDot}
           </div>
-          <div class="name">${escapeHtml(s.name)}${s.isBot ? '·AI' : ''}</div>
+          <div class="name">${escapeHtml(s.name)}</div>
           <div class="chips">${s.chips}</div>
+          ${!s.isBot ? `<div class="mic-tag ${micOn ? 'on' : ''}">${micOn ? '开麦' : '闭麦'}</div>` : ''}
           ${rmBot}
           ${s.bet ? `<div class="bet">注 ${s.bet}</div>` : ''}
           ${s.lastAction ? `<div class="act">${actionLabel(s.lastAction)}</div>` : ''}
@@ -646,6 +663,7 @@
       </div>`;
     }
     $('seats').innerHTML = html;
+    updateMicStatusBar();
   }
 
   function escapeHtml(s) {
@@ -877,6 +895,29 @@
     btn.title = on ? '开麦中（点按闭麦）' : '闭麦（点按开麦）';
   }
 
+  function updateMicStatusBar() {
+    const el = $('micStatus');
+    const room = state.room;
+    if (!el || !room) return;
+    const humans = (room.seats || []).filter((s) => !s.isBot);
+    if (!humans.length) {
+      el.textContent = '';
+      el.classList.add('hidden');
+      return;
+    }
+    const speaking = new Set(window.VoiceChat?.speakingSeats?.() || []);
+    const on = [];
+    const off = [];
+    humans.forEach((s) => {
+      const isOn = s.micOn || speaking.has(s.seat)
+        || (s.seat === room.yourSeat && window.VoiceChat?.isOn?.());
+      if (isOn) on.push(s.name);
+      else off.push(s.name);
+    });
+    el.textContent = `开麦：${on.length ? on.join('、') : '无'}　闭麦：${off.length ? off.join('、') : '无'}`;
+    el.classList.remove('hidden');
+  }
+
   function openBotPicker() {
     const room = state.room;
     if (!room) return;
@@ -1043,9 +1084,15 @@
     $('btnMic').onclick = async () => {
       sfx()?.click();
       try {
-        await window.VoiceChat?.toggle();
+        const on = await window.VoiceChat?.toggle();
+        if (state.room?.yourSeat != null && state.room.seats) {
+          const me = state.room.seats.find((s) => s.seat === state.room.yourSeat);
+          if (me) me.micOn = !!on;
+        }
         updateMicButton();
-        toast(window.VoiceChat?.isOn() ? '已开麦，对面能听到你' : '已闭麦');
+        updateMicStatusBar();
+        if (!$('table').classList.contains('hidden')) renderSeatsOnly();
+        toast(on ? '已开麦，对面能听到你' : '已闭麦');
       } catch (err) {
         toast(err.message || '麦克风不可用（需 HTTPS 或本机授权）');
         updateMicButton();

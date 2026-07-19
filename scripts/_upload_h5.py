@@ -12,6 +12,7 @@ LOCAL = Path(__file__).resolve().parents[1] / "server" / "public"
 REMOTE = "/root/pok/server/public"
 FILES = [
     "index.html",
+    "pok.html",
     "app.js",
     "voice.js",
     "styles.css",
@@ -19,6 +20,7 @@ FILES = [
     "bot_names.js",
     "quick_chat.js",
     "sfx.js",
+    "images/pay_qr.jpg",
 ]
 
 
@@ -34,16 +36,22 @@ def main() -> int:
         look_for_keys=False,
     )
     sftp = client.open_sftp()
+    try:
+        sftp.stat(f"{REMOTE}/images")
+    except OSError:
+        sftp.mkdir(f"{REMOTE}/images")
     for name in FILES:
         lp = LOCAL / name
         if not lp.exists():
             print("skip missing", name)
             continue
-        sftp.put(str(lp), f"{REMOTE}/{name}")
+        remote = f"{REMOTE}/{name.replace(chr(92), '/')}"
+        sftp.put(str(lp), remote)
         print("ok", name, lp.stat().st_size)
     sftp.close()
     _stdin, stdout, stderr = client.exec_command(
-        "curl -sS http://127.0.0.1:8080/index.html | grep -E '女声1|v=131|voiceSelect' | head -15"
+        "curl -sS http://127.0.0.1:8080/index.html | grep -E 'rebuy-qr|pay_qr|女声1|voiceSelect' | head -15; "
+        "curl -sSI http://127.0.0.1:8080/images/pay_qr.jpg | head -8"
     )
     print(stdout.read().decode("utf-8", "replace"))
     err = stderr.read().decode("utf-8", "replace")

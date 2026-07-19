@@ -1,23 +1,56 @@
-/** 房间语音开麦：MediaRecorder 分片经 WebSocket 转发（降噪/静音门控） */
+/** 房间语音开麦：完整分片经 WebSocket 转发；与口播可同时播放（口播时开麦声压低） */
 const VoiceChat = (() => {
   let micOn = false;
   let mediaStream = null;
   let recorder = null;
   let sendFn = null;
+  let chunkTimer = null;
+  let flushBusy = false;
+  let mixCount = 0;
+  const VOL_NORMAL = 1.0;
+  const VOL_WITH_TTS = 1.0;
   /** @type {Set<number>} */
   const speaking = new Set();
   let audioEl = null;
   let playBusy = false;
+  let playPrimed = false;
+  let jitterTimer = null;
   /** @type {Array<{data:string,mime:string}>} */
   const playQ = [];
+
+  /** 分片时长（不含尾音垫） */
+  const CHUNK_MS = 1200;
+  /** 切段/闭麦前多录一段，避免末字被编码器 stop 吃掉 */
+  const TRAIL_MS = 320;
+  const BITRATE = 48000;
+  const MIN_BYTES = 400;
+  const MAX_BYTES = 120000;
+  const PLAY_TIMEOUT_MS = 2800;
+  const JITTER_CHUNKS = 2;
+  const JITTER_WAIT_MS = 380;
 
   function setSender(fn) { sendFn = fn; }
   function isOn() { return micOn; }
   function speakingSeats() { return [...speaking]; }
+  function currentVol() { return mixCount > 0 ? VOL_WITH_TTS : VOL_NORMAL; }
+  function isMixing() { return mixCount > 0; }
+  function hasIncoming() { return playBusy || playQ.length > 0; }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
 
   function onMicState(seat, on) {
+    if (seat == null || seat < 0) return;
     if (on) speaking.add(seat);
     else speaking.delete(seat);
+  }
+
+  function syncSpeaking(seats) {
+    speaking.clear();
+    (seats || []).forEach((s) => {
+      if (s && s.micOn) speaking.add(s.seat);
+    });
   }
 
   function pickMime() {
@@ -33,21 +66,105 @@ const VoiceChat = (() => {
     return '';
   }
 
-  function roughEnergy(bytes) {
-    if (!bytes || bytes.length < 64) return 0;
-    const start = Math.min((bytes.length / 3) | 0, bytes.length - 32);
-    let sum = 0;
-    let sum2 = 0;
-    let n = 0;
-    for (let i = start; i < bytes.length; i += 3) {
-      const v = bytes[i];
-      sum += v;
-      sum2 += v * v;
-      n += 1;
+  function startRecorder() {
+    if (!mediaStream || !micOn) return;
+    const mime = pickMime();
+    recorder = mime
+      ? new MediaRecorder(mediaStream, {
+        mimeType: mime,
+        audioBitsPerSecond: BITRATE,
+      })
+      : new MediaRecorder(mediaStream);
+    const useMime = recorder.mimeType || mime || 'audio/webm';
+    recorder.ondataavailable = async (ev) => {
+      if (!ev.data || !ev.data.size || !sendFn) return;
+      if (ev.data.size < MIN_BYTES || ev.data.size > MAX_BYTES) return;
+      try {
+        const buf = await ev.data.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        sendFn({ type: 'voice_chunk', data: btoa(bin), mime: useMime });
+      } catch (_) {}
+    };
+    recorder.start();
+  }
+
+  function armChunkTimer() {
+    if (chunkTimer) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
     }
-    if (n < 8) return 0;
-    const mean = sum / n;
-    return sum2 / n - mean * mean;
+    if (!micOn) return;
+    chunkTimer = setTimeout(() => { flushChunk(false); }, CHUNK_MS);
+  }
+
+  /** 口播开始：开麦音量保持偏大，标记混音中 */
+  function duckPlayback() {
+    mixCount += 1;
+    try { if (audioEl) audioEl.volume = VOL_WITH_TTS; } catch (_) {}
+  }
+
+  function unduckPlayback() {
+    mixCount = Math.max(0, mixCount - 1);
+    try { if (audioEl) audioEl.volume = currentVol(); } catch (_) {}
+  }
+
+  function holdPlayback() { duckPlayback(); }
+  function releasePlayback() { unduckPlayback(); }
+  function holdCapture() {}
+  function releaseCapture() {}
+
+  /**
+   * @param {boolean} finalChunk 闭麦时 true：录完尾音发送最后一片，不再重启
+   */
+  async function flushChunk(finalChunk) {
+    if (flushBusy || !recorder) return;
+    if (!finalChunk && !micOn) return;
+    if (recorder.state !== 'recording') return;
+    flushBusy = true;
+    if (chunkTimer) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
+    }
+    try {
+      // 尾音垫：切段前再录一小段
+      await sleep(TRAIL_MS);
+      if (!finalChunk && !micOn) return;
+      if (!recorder || recorder.state !== 'recording') return;
+
+      // 尽量把编码器缓冲刷出来
+      try {
+        if (typeof recorder.requestData === 'function') recorder.requestData();
+      } catch (_) {}
+      await sleep(40);
+
+      const rec = recorder;
+      const done = new Promise((resolve) => {
+        const prev = rec.onstop;
+        rec.onstop = () => {
+          try { if (typeof prev === 'function') prev(); } catch (_) {}
+          resolve();
+        };
+      });
+      rec.stop();
+      await done;
+
+      // 尽快开下一段，缩短边界空洞
+      if (!finalChunk && micOn) {
+        startRecorder();
+        armChunkTimer();
+      }
+    } catch (_) {
+      if (!finalChunk && micOn) {
+        try {
+          startRecorder();
+          armChunkTimer();
+        } catch (__) {}
+      }
+    } finally {
+      flushBusy = false;
+    }
   }
 
   async function start() {
@@ -55,7 +172,6 @@ const VoiceChat = (() => {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('当前浏览器不支持麦克风');
     }
-    const mime = pickMime();
     mediaStream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
@@ -65,34 +181,23 @@ const VoiceChat = (() => {
       },
       video: false,
     });
-    recorder = mime
-      ? new MediaRecorder(mediaStream, {
-        mimeType: mime,
-        audioBitsPerSecond: 12000,
-      })
-      : new MediaRecorder(mediaStream);
-    const useMime = recorder.mimeType || mime || 'audio/webm';
-    recorder.ondataavailable = async (ev) => {
-      if (!micOn || !ev.data || !ev.data.size || !sendFn) return;
-      // 过小≈静音，过大跳过
-      if (ev.data.size < 700 || ev.data.size > 28000) return;
-      try {
-        const buf = await ev.data.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        if (roughEnergy(bytes) < 160) return;
-        let bin = '';
-        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-        sendFn({ type: 'voice_chunk', data: btoa(bin), mime: useMime });
-      } catch (_) {}
-    };
-    // 稍长分片，减少切段噪声
-    recorder.start(520);
     micOn = true;
+    startRecorder();
+    armChunkTimer();
     sendFn && sendFn({ type: 'mic', on: true });
     return true;
   }
 
   async function stop() {
+    if (chunkTimer) {
+      clearTimeout(chunkTimer);
+      chunkTimer = null;
+    }
+    if (micOn && recorder && recorder.state === 'recording') {
+      try {
+        await flushChunk(true);
+      } catch (_) {}
+    }
     micOn = false;
     try {
       if (recorder && recorder.state !== 'inactive') recorder.stop();
@@ -114,42 +219,80 @@ const VoiceChat = (() => {
     return true;
   }
 
+  function kickPlay() {
+    if (playBusy || !playQ.length) return;
+    if (playPrimed || playQ.length >= JITTER_CHUNKS) {
+      if (jitterTimer) {
+        clearTimeout(jitterTimer);
+        jitterTimer = null;
+      }
+      drainPlay();
+      return;
+    }
+    if (jitterTimer) return;
+    jitterTimer = setTimeout(() => {
+      jitterTimer = null;
+      if (!playBusy && playQ.length) drainPlay();
+    }, JITTER_WAIT_MS);
+  }
+
   function playChunk(data, mime) {
     if (!data) return;
     playQ.push({ data, mime: mime || 'audio/webm' });
-    if (playQ.length > 4) playQ.splice(0, playQ.length - 4);
-    if (!playBusy) drainPlay();
+    if (playQ.length > 10) playQ.splice(0, playQ.length - 10);
+    kickPlay();
+  }
+
+  function waitEnded(el, maxMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        el.removeEventListener('ended', finish);
+        el.removeEventListener('error', finish);
+        resolve();
+      };
+      el.addEventListener('ended', finish);
+      el.addEventListener('error', finish);
+      setTimeout(finish, maxMs);
+    });
   }
 
   async function drainPlay() {
     if (playBusy) return;
     playBusy = true;
+    playPrimed = true;
     try {
       while (playQ.length) {
         const item = playQ.shift();
         try {
           const bin = atob(item.data);
-          if (bin.length < 400) continue;
+          if (bin.length < MIN_BYTES) continue;
           const bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
           const blob = new Blob([bytes], { type: item.mime });
           const url = URL.createObjectURL(blob);
           if (!audioEl) audioEl = new Audio();
-          try { audioEl.pause(); } catch (_) {}
           audioEl.src = url;
-          audioEl.volume = 0.9;
+          audioEl.volume = currentVol();
           await audioEl.play().catch(() => {});
-          await new Promise((r) => setTimeout(r, 400));
-          setTimeout(() => URL.revokeObjectURL(url), 6000);
+          await waitEnded(audioEl, PLAY_TIMEOUT_MS);
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
         } catch (_) {}
       }
     } finally {
       playBusy = false;
+      if (!playQ.length) playPrimed = false;
+      else drainPlay();
     }
   }
 
   return {
-    setSender, isOn, toggle, start, stop, playChunk, onMicState, speakingSeats,
+    setSender, isOn, toggle, start, stop, playChunk,
+    onMicState, speakingSeats, syncSpeaking,
+    duckPlayback, unduckPlayback, isMixing, hasIncoming,
+    holdPlayback, releasePlayback, holdCapture, releaseCapture,
   };
 })();
 

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -39,12 +40,121 @@ function safePublicFile(urlPath: string): string | null {
   return file;
 }
 
+function httpGetBuffer(
+  src: string,
+): Promise<{ status: number; contentType: string; buf: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const lib = src.startsWith('https') ? https : http;
+    const req = lib.get(
+      src,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+          Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8',
+          Referer: 'https://fanyi.baidu.com/',
+        },
+        timeout: 8000,
+      },
+      (resp) => {
+        const chunks: Buffer[] = [];
+        resp.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        resp.on('end', () => {
+          resolve({
+            status: resp.statusCode || 0,
+            contentType: String(resp.headers['content-type'] || ''),
+            buf: Buffer.concat(chunks),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('timeout'));
+    });
+  });
+}
+
+async function proxyTts(
+  text: string,
+  per: number,
+  spd: number,
+): Promise<{ buf: Buffer; contentType: string } | null> {
+  const q = encodeURIComponent(text);
+  const candidates = [
+    `https://tts.baidu.com/text2audio?lan=zh&ie=UTF-8&spd=${spd}&per=${per}&source=web&text=${q}`,
+    `https://fanyi.baidu.com/gettts?lan=zh&text=${q}&spd=${spd}&source=web`,
+    `https://dict.youdao.com/dictvoice?audio=${q}&le=zh`,
+  ];
+  for (const src of candidates) {
+    try {
+      const resp = await httpGetBuffer(src);
+      if (resp.status < 200 || resp.status >= 300) continue;
+      const ctype = resp.contentType.toLowerCase();
+      const buf = resp.buf;
+      if (buf.length < 80) continue;
+      // 百度失败时常返回 json/html
+      if (
+        ctype.includes('json') ||
+        ctype.includes('html') ||
+        ctype.includes('text/plain')
+      ) {
+        continue;
+      }
+      // 再看文件头：mp3/ID3 或 MPEG frame
+      const head = buf.subarray(0, 4).toString('binary');
+      const looksAudio =
+        head.startsWith('ID3') ||
+        buf[0] === 0xff ||
+        ctype.includes('audio') ||
+        src.includes('youdao');
+      if (!looksAudio) continue;
+      return {
+        buf,
+        contentType: ctype.includes('audio')
+          ? ctype
+          : 'audio/mpeg',
+      };
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
   if (url.pathname === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, service: 'pok-server' }));
+    return;
+  }
+
+  // H5 云端 TTS 中转：国产浏览器常无 speechSynthesis
+  if (url.pathname === '/tts') {
+    const raw = (url.searchParams.get('text') || '').trim().slice(0, 80);
+    if (!raw) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('missing text');
+      return;
+    }
+    const per = Math.max(0, Math.min(4, Number(url.searchParams.get('per') || 0) || 0));
+    const spd = Math.max(1, Math.min(9, Number(url.searchParams.get('spd') || 5) || 5));
+    void proxyTts(raw, per, spd).then((out) => {
+      if (!out) {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('tts unavailable');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': out.contentType,
+        'Cache-Control': 'public, max-age=120',
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.end(out.buf);
+    });
     return;
   }
 

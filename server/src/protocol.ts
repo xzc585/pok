@@ -65,6 +65,8 @@ export interface PublicSeat {
   folded: boolean;
   allIn: boolean;
   connected: boolean;
+  /** 该座位真人是否开麦（AI 恒为 false） */
+  micOn: boolean;
   isDealer: boolean;
   isSmallBlind: boolean;
   isBigBlind: boolean;
@@ -100,6 +102,21 @@ export interface RankingEntry {
   connected: boolean;
   /** 是否正在座位上 */
   seated: boolean;
+  /** 本会话已补筹次数（新局清零；初始买入不计） */
+  rebuyCount?: number;
+}
+
+/** 每人每会话最多补筹次数（全员一致「开新一局」后清零） */
+export const MAX_REBUYS_PER_SESSION = 10;
+
+/** 会话结束后的去向表决 */
+export type SessionEndChoice = 'continue' | 'new_game';
+
+export interface SessionEndVote {
+  seat: number;
+  name: string;
+  /** null=尚未选择 */
+  choice: SessionEndChoice | null;
 }
 
 /** 发送者声线信息（接收端按此选本地 TTS，尽量还原对方音色） */
@@ -152,6 +169,26 @@ export interface RoomStatePayload {
   isSpectator: boolean;
   /** 观战人数 */
   spectatorCount: number;
+  /** 当前开麦座位列表（便于客户端同步） */
+  micOnSeats: number[];
+  /**
+   * 会话结束：任一入座真人筹码归零（本手结算后确认）后为 true。
+   * AI 归零不触发。结束后停止自动开下一手，弹出排行榜；
+   * 入座真人表决「准备继续」或「开新一局」，须全员一致才生效。
+   */
+  sessionEnded: boolean;
+  /** 触发结束的真人昵称（便于 UI 提示） */
+  sessionEndedBy?: string | null;
+  /** 入座真人表决列表（含未选） */
+  sessionVotes: SessionEndVote[];
+  /** 当前观者的选择 */
+  yourSessionChoice: SessionEndChoice | null;
+  /** 全员已选但选择不一致 */
+  sessionVoteMismatch: boolean;
+  /** 当前观者本会话已补筹次数 */
+  yourRebuyCount: number;
+  /** 每人每会话补筹上限 */
+  maxRebuys: number;
   message?: string;
   /** @deprecated use settings */
   maxSeats?: number;
@@ -223,6 +260,13 @@ export type ClientMessage =
   | { type: 'voice_chunk'; data: string; mime?: string }
   | { type: 'start_game' }
   | { type: 'ready' }
+  /**
+   * 会话结束后入座真人表决（可改选）。
+   * 全员一致 continue → 进入准备继续本会话；
+   * 全员一致 new_game → 重置筹码/补筹次数后回等待开局；
+   * 不一致则保持排行榜，提示统一选择。
+   */
+  | { type: 'session_choice'; choice: SessionEndChoice }
   | { type: 'action'; action: PlayerActionType; amount?: number }
   | { type: 'set_avatar'; avatarId: number }
   | {
@@ -233,7 +277,7 @@ export type ClientMessage =
     }
   | { type: 'chat'; text: string; voice?: ChatVoice }
   | { type: 'throw_prop'; toSeat: number; prop: PropType }
-  /** 破产小彩蛋：仅筹码为 0 时可领取 100（无真实支付） */
+  /** 补筹：入座后随时 +100（娱乐用，无真实支付） */
   | { type: 'broke_bonus' }
   | { type: 'ping' };
 
