@@ -71,7 +71,7 @@ describe('PokerEngine', () => {
     assert.equal(bb.raise, true);
   });
 
-  it('all_in bets at most level + maxRaiseSize', () => {
+  it('all_in bets at most level + remaining street raise budget', () => {
     const e = new PokerEngine();
     e.maxRaiseSize = 50;
     e.seats = [makePlayer(0, 'A'), makePlayer(1, 'B')];
@@ -88,6 +88,38 @@ describe('PokerEngine', () => {
     assert.equal(bb.chips, before - 50);
     assert.equal(bb.allIn, false);
     assert.equal(bb.lastAction, 'all_in');
+  });
+
+  it('street raise budget is cumulative and shared (maxRaise)', () => {
+    const e = new PokerEngine();
+    e.maxRaiseSize = 200;
+    e.seats = [makePlayer(0, 'A'), makePlayer(1, 'B'), makePlayer(2, 'C')];
+    e.startHand();
+    // preflop limp to flop with fresh street budget
+    e.applyAction(e.currentSeat!, 'call');
+    e.applyAction(e.currentSeat!, 'call');
+    e.applyAction(e.currentSeat!, 'check');
+    assert.equal(e.phase, 'flop');
+
+    // flop: A bets +20 → remaining 180
+    const first = e.currentSeat!;
+    const L1 = e.getLegalActions(first)!;
+    assert.equal(L1.raise, true);
+    assert.equal(L1.maxRaise, 200);
+    e.applyAction(first, 'raise', 20);
+
+    const second = e.currentSeat!;
+    const L2 = e.getLegalActions(second)!;
+    assert.equal(L2.raise, true);
+    assert.equal(L2.maxRaise, 20 + 180);
+    e.applyAction(second, 'raise', 20 + 180);
+
+    // budget exhausted → next player cannot raise / all-in-raise
+    const third = e.currentSeat!;
+    const L3 = e.getLegalActions(third)!;
+    assert.equal(L3.raise, false);
+    assert.equal(L3.allIn, false);
+    assert.equal(L3.call, true);
   });
 
   it('after ALL IN and call, deals next street', () => {

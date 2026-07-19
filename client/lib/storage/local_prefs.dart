@@ -76,6 +76,31 @@ class LocalPrefs {
     _save();
   }
 
+  String get ttsVoiceName => (_data['ttsVoiceName'] as String?)?.trim() ?? '';
+  set ttsVoiceName(String v) {
+    _data['ttsVoiceName'] = v.trim();
+    _save();
+  }
+
+  String get ttsVoiceLocale =>
+      (_data['ttsVoiceLocale'] as String?)?.trim() ?? '';
+  set ttsVoiceLocale(String v) {
+    _data['ttsVoiceLocale'] = v.trim();
+    _save();
+  }
+
+  String get ttsVoiceId => (_data['ttsVoiceId'] as String?)?.trim() ?? '';
+  set ttsVoiceId(String v) {
+    _data['ttsVoiceId'] = v.trim();
+    _save();
+  }
+
+  String get ttsVoiceKey => (_data['ttsVoiceKey'] as String?)?.trim() ?? '';
+  set ttsVoiceKey(String v) {
+    _data['ttsVoiceKey'] = v.trim();
+    _save();
+  }
+
   bool get hasCustomAvatar => _data['hasCustomAvatar'] == true;
 
   String get avatarMime =>

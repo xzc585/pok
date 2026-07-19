@@ -5,9 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../audio/sfx.dart';
+import '../audio/voice.dart';
 import '../models/game_models.dart';
 import '../net/ws_client.dart';
 import '../storage/local_prefs.dart';
+import '../update/app_update.dart';
 import '../widgets/player_avatar.dart';
 import 'table_screen.dart';
 
@@ -20,7 +22,7 @@ class LobbyScreen extends StatefulWidget {
   State<LobbyScreen> createState() => _LobbyScreenState();
 }
 
-class _LobbyScreenState extends State<LobbyScreen> {
+class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   final _nameCtrl = TextEditingController();
   final _roomCtrl = TextEditingController();
   final _chipsCtrl = TextEditingController(text: '1000');
@@ -35,10 +37,21 @@ class _LobbyScreenState extends State<LobbyScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.client.addListener(_onClient);
     _nameCtrl.addListener(_onNameChanged);
     _roomCtrl.addListener(_onRoomChanged);
     _loadPrefs();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(AppUpdate.check(context));
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !widget.client.connected) {
+      unawaited(widget.client.tryAutoReconnect());
+    }
   }
 
   Future<void> _loadPrefs() async {
@@ -143,6 +156,7 @@ class _LobbyScreenState extends State<LobbyScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.client.removeListener(_onClient);
     _nameCtrl.removeListener(_onNameChanged);
     _roomCtrl.removeListener(_onRoomChanged);
@@ -518,6 +532,8 @@ class _LobbyScreenState extends State<LobbyScreen> {
                 _field(_nameCtrl, '昵称（自动记住）', '下次打开仍是这个昵称'),
                 const SizedBox(height: 10),
                 _field(_roomCtrl, '房间号（自动记住上次）', '加入 / 重连时填写'),
+                const SizedBox(height: 12),
+                _voicePicker(),
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: () {
@@ -591,7 +607,27 @@ class _LobbyScreenState extends State<LobbyScreen> {
                             await _waitRoom();
                           }),
                   style: _outlineBtn(),
-                  child: const Text('加入房间（填房间号）'),
+                  child: const Text('加入房间（入座）'),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                            if (_nameCtrl.text.trim().isEmpty ||
+                                _roomCtrl.text.trim().isEmpty) {
+                              throw Exception('请输入昵称和房间号');
+                            }
+                            await _persistBeforeEnter();
+                            await _ensureConnected();
+                            widget.client.spectateRoom(
+                              _roomCtrl.text.trim(),
+                              _nameCtrl.text.trim(),
+                            );
+                            await _waitRoom();
+                          }),
+                  style: _outlineBtn(),
+                  child: const Text('观战房间（牌局中也可进）'),
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
@@ -634,6 +670,162 @@ class _LobbyScreenState extends State<LobbyScreen> {
         textStyle:
             GoogleFonts.notoSansSc(fontWeight: FontWeight.w600, fontSize: 15),
       );
+
+  Widget _voicePicker() {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0x33000000),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0x55C9A227)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '语音声线',
+                  style: GoogleFonts.notoSansSc(
+                    color: const Color(0xFFE8D5A3),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () async {
+                  Sfx.instance.click();
+                  await Voice.instance.preview();
+                },
+                child: Text('试听',
+                    style: GoogleFonts.notoSansSc(
+                        color: const Color(0xFFC9A227), fontSize: 13)),
+              ),
+            ],
+          ),
+          Text(
+            Voice.instance.currentLabel,
+            style: GoogleFonts.notoSansSc(
+                color: Colors.white70, fontSize: 13),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () async {
+                    Sfx.instance.click();
+                    await Voice.instance.cycleNext();
+                    if (mounted) setState(() {});
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFE8D5A3),
+                    side: const BorderSide(color: Color(0x66C9A227)),
+                  ),
+                  child: Text('换一个',
+                      style: GoogleFonts.notoSansSc(fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _showVoiceList(),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFE8D5A3),
+                    side: const BorderSide(color: Color(0x66C9A227)),
+                  ),
+                  child: Text('选声线',
+                      style: GoogleFonts.notoSansSc(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showVoiceList() async {
+    Sfx.instance.click();
+    await Voice.instance.refreshVoices();
+    if (!mounted) return;
+    final list = Voice.instance.voices;
+    if (list.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('声线加载中，请稍后再试')),
+      );
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF122A1E),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('选择语音声线',
+                        style: GoogleFonts.notoSansSc(
+                          color: const Color(0xFFC9A227),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                        )),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close, color: Color(0xFFE8D5A3)),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.45,
+              child: ListView.builder(
+                itemCount: list.length,
+                itemBuilder: (_, i) {
+                  final v = list[i];
+                  final selected = (LocalPrefs.instance.ttsVoiceKey.isNotEmpty &&
+                          v['key'] == LocalPrefs.instance.ttsVoiceKey) ||
+                      v['name'] == LocalPrefs.instance.ttsVoiceName ||
+                      ((v['identifier'] ?? '').isNotEmpty &&
+                          v['identifier'] == LocalPrefs.instance.ttsVoiceId);
+                  return ListTile(
+                    dense: true,
+                    title: Text(
+                      v['label'] ?? v['name'] ?? '',
+                      style: GoogleFonts.notoSansSc(
+                        color: selected
+                            ? const Color(0xFFC9A227)
+                            : Colors.white,
+                        fontSize: 14,
+                      ),
+                    ),
+                    trailing: selected
+                        ? const Icon(Icons.check, color: Color(0xFFC9A227))
+                        : null,
+                    onTap: () async {
+                      await Voice.instance.setVoice(v);
+                      await Voice.instance.preview();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      if (mounted) setState(() {});
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _field(TextEditingController c, String label, String hint) {
     final numeric =

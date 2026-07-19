@@ -60,7 +60,10 @@ export class PokerEngine {
   handNumber = 0;
   smallBlind = SMALL_BLIND;
   bigBlind = BIG_BLIND;
-  /** Cap on raise size (amount above current level) per action; 「全下」也受此上限 */
+  /**
+   * 本街累计加注上限（全桌共享）。
+   * 例如 maxRaise=200：A 加 +20 后，本街剩余预算 180；预算耗尽后只能跟/弃/过。
+   */
   maxRaiseSize = DEFAULT_MAX_RAISE;
   private deck: Card[] = [];
   private minRaiseTo = 0;
@@ -68,6 +71,8 @@ export class PokerEngine {
   private actedThisRound = new Set<number>();
   /** 本局大盲座位：翻前仅此家可加注/全下加注 */
   private bbSeat: number | null = null;
+  /** 本街已消耗的加注额度（相对本街起始注额的累计加码） */
+  private streetRaiseUsed = 0;
 
   get pot(): number {
     return this.seats.reduce((s, p) => s + p.totalBet, 0) + this.committedSide;
@@ -137,20 +142,37 @@ export class PokerEngine {
 
     this.bbSeat = bbSeat;
     this.minRaiseTo = this.bigBlind * 2;
+    this.streetRaiseUsed = 0;
     this.phase = 'preflop';
     this.currentSeat = this.nextActor(bbSeat);
     this.lastAggressorSeat = bbSeat;
   }
 
+  /** 本街剩余可加注预算（全桌共享） */
+  private remainingRaiseBudget(): number {
+    return Math.max(0, this.maxRaiseSize - this.streetRaiseUsed);
+  }
+
   /** 翻前是否仅允许「最后一家」（大盲）加注 */
   private canRaiseThisStreet(seat: number): boolean {
+    if (this.remainingRaiseBudget() <= 0) return false;
     if (this.phase !== 'preflop') return true;
     return this.bbSeat !== null && seat === this.bbSeat;
   }
 
-  /** 全下目标注额：不超过「当前注额 + 单次加注上限」，筹码不够则梭光 */
+  /** 记录本街加注消耗（level 升高了多少） */
+  private consumeStreetRaise(fromLevel: number, toLevel: number): void {
+    const inc = Math.max(0, toLevel - fromLevel);
+    if (inc <= 0) return;
+    this.streetRaiseUsed = Math.min(
+      this.maxRaiseSize,
+      this.streetRaiseUsed + inc
+    );
+  }
+
+  /** 全下目标注额：不超过「当前注额 + 本街剩余加注预算」，筹码不够则梭光 */
   private allInTarget(p: SeatPlayer, level: number): number {
-    const capped = level + this.maxRaiseSize;
+    const capped = level + this.remainingRaiseBudget();
     return Math.min(p.bet + p.chips, Math.max(level, capped));
   }
 
@@ -222,15 +244,18 @@ export class PokerEngine {
 
     const minRaiseTo = Math.max(this.minRaiseTo, level + this.bigBlind);
     const stackRaiseTo = p.bet + p.chips;
-    const cappedRaiseTo = Math.min(stackRaiseTo, level + this.maxRaiseSize);
+    const remaining = this.remainingRaiseBudget();
+    const cappedRaiseTo = Math.min(stackRaiseTo, level + remaining);
     const raiseAllowedHere = this.canRaiseThisStreet(seat);
+    // 预算不足一整跳时，仍允许加到预算耗尽（类似短码全下加注）
     const canRaise =
       raiseAllowedHere &&
+      remaining > 0 &&
       cappedRaiseTo > level &&
       p.chips > toCall &&
-      cappedRaiseTo >= minRaiseTo;
+      (cappedRaiseTo >= minRaiseTo || cappedRaiseTo === level + remaining);
 
-    // ALL IN = 加到「当前注额 + 单次加注上限」（筹码不够则梭光）
+    // ALL IN = 加到「当前注额 + 本街剩余预算」（筹码不够则梭光）
     const allInTarget = this.allInTarget(p, level);
     const canAllIn =
       raiseAllowedHere &&
@@ -306,6 +331,7 @@ export class PokerEngine {
         p.chips -= pay;
         p.bet = target;
         p.totalBet += pay;
+        this.consumeStreetRaise(level, target);
         this.minRaiseTo = level + Math.max(raiseSize, this.bigBlind);
         this.lastAggressorSeat = seat;
         this.actedThisRound.clear();
@@ -318,14 +344,20 @@ export class PokerEngine {
         break;
       }
       case 'all_in': {
-        // ALL IN = 加最大注（当前注额 + 单次加注上限），不是无条件梭光全部筹码
+        // ALL IN = 加到「当前注额 + 本街剩余预算」，不是无条件梭光全部筹码
         if (!legal.allIn) return { ok: false, error: '不能 ALL IN' };
         const target = this.allInTarget(p, level);
         const pay = target - p.bet;
         if (pay <= 0) return { ok: false, error: '没有筹码' };
         if (pay > p.chips) return { ok: false, error: '筹码不足' };
         if (target > level && !this.canRaiseThisStreet(seat)) {
-          return { ok: false, error: '翻前中间位不能加注，只能跟注或弃牌' };
+          return {
+            ok: false,
+            error:
+              this.remainingRaiseBudget() <= 0
+                ? '本街加注额度已用完，只能跟注或弃牌'
+                : '翻前中间位不能加注，只能跟注或弃牌',
+          };
         }
         p.chips -= pay;
         p.bet = target;
@@ -335,6 +367,7 @@ export class PokerEngine {
         if (p.chips === 0) p.allIn = true;
         if (target > level) {
           const raiseSize = target - level;
+          this.consumeStreetRaise(level, target);
           if (raiseSize >= this.bigBlind || target >= this.minRaiseTo) {
             this.minRaiseTo = level + Math.max(raiseSize, this.bigBlind);
             this.lastAggressorSeat = seat;
@@ -392,6 +425,7 @@ export class PokerEngine {
     }
     this.actedThisRound.clear();
     this.minRaiseTo = this.bigBlind * 2;
+    this.streetRaiseUsed = 0;
     this.currentSeat = null;
 
     const stillIn = this.seats.filter((p) => !p.folded);

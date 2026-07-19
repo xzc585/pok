@@ -86,12 +86,30 @@ export interface RoomSettings {
 }
 
 export interface RankingEntry {
+  /** 当前座位；未入座 / 已离开为 -1 */
   seat: number;
   name: string;
   avatarId: number;
+  /** 当前桌上筹码（未入座为 0） */
   chips: number;
+  /** 房间生涯净分 = 兑现 + 当前筹码 - 累计买入 */
+  net: number;
+  /** 累计买入（含每次入座 / 重买） */
+  totalBuyIn: number;
   isBot: boolean;
   connected: boolean;
+  /** 是否正在座位上 */
+  seated: boolean;
+}
+
+/** 发送者声线信息（接收端按此选本地 TTS，尽量还原对方音色） */
+export interface ChatVoice {
+  /** 稳定档位：zh_f_0 / zh_m_1 等 */
+  key?: string;
+  name?: string;
+  locale?: string;
+  id?: string;
+  gender?: 'female' | 'male' | 'unknown';
 }
 
 export interface ChatMessage {
@@ -101,6 +119,8 @@ export interface ChatMessage {
   avatarId: number;
   text: string;
   ts: number;
+  /** 发送者选择的声线 */
+  voice?: ChatVoice;
 }
 
 export interface RoomStatePayload {
@@ -128,6 +148,10 @@ export interface RoomStatePayload {
   actionDeadline: number | null;
   /** 行动总时长秒，便于客户端画进度环 */
   actionTimeoutSec: number;
+  /** 当前连接是否为观战（未入座） */
+  isSpectator: boolean;
+  /** 观战人数 */
+  spectatorCount: number;
   message?: string;
   /** @deprecated use settings */
   maxSeats?: number;
@@ -170,7 +194,17 @@ export type ClientMessage =
       roomCode: string;
       name: string;
       avatarId?: number;
+      /** true=观战入房（牌局中也可进） */
+      spectate?: boolean;
     }
+  | {
+      type: 'spectate_room';
+      roomCode: string;
+      name: string;
+      avatarId?: number;
+    }
+  /** 观战者入座开打（有空位且局间/等待中） */
+  | { type: 'sit_down' }
   | {
       type: 'reconnect';
       roomCode: string;
@@ -181,8 +215,12 @@ export type ClientMessage =
     }
   | { type: 'leave_room' }
   | { type: 'list_rooms' }
-  | { type: 'add_bot' }
+  | { type: 'add_bot'; name?: string }
   | { type: 'remove_bot'; seat: number }
+  /** 开麦/闭麦状态 */
+  | { type: 'mic'; on: boolean }
+  /** 语音聊天分片（base64，不含 data: 前缀） */
+  | { type: 'voice_chunk'; data: string; mime?: string }
   | { type: 'start_game' }
   | { type: 'ready' }
   | { type: 'action'; action: PlayerActionType; amount?: number }
@@ -193,7 +231,7 @@ export type ClientMessage =
       data: string;
       mime?: string;
     }
-  | { type: 'chat'; text: string }
+  | { type: 'chat'; text: string; voice?: ChatVoice }
   | { type: 'throw_prop'; toSeat: number; prop: PropType }
   /** 破产小彩蛋：仅筹码为 0 时可领取 100（无真实支付） */
   | { type: 'broke_bonus' }
@@ -211,6 +249,8 @@ export interface RoomListItem {
   bigBlind: number;
   maxRaise: number;
   joinable: boolean;
+  /** 是否可观战（有人在线即可） */
+  spectatable: boolean;
 }
 
 export type ServerMessage =
@@ -250,4 +290,27 @@ export type ServerMessage =
       fromName: string;
       toName: string;
       ts: number;
+    }
+  | {
+      type: 'mic';
+      seat: number;
+      name: string;
+      on: boolean;
+    }
+  | {
+      type: 'voice_chunk';
+      seat: number;
+      name: string;
+      data: string;
+      mime: string;
+      ts: number;
     };
+
+/** 可选机器人昵称 */
+export const BOT_NAME_POOL = [
+  '灿哥',
+  '垃圾东',
+  '垃圾扬',
+  '垃圾条',
+  '资本家',
+] as const;

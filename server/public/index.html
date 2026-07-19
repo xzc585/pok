@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="POK扑克" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="theme-color" content="#0B1F16" />
+  <title>POK 德州扑克</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 大厅 -->
+    <section id="lobby" class="view">
+      <header class="hero">
+        <h1>POK</h1>
+        <p>德州扑克联机 · iPhone / 浏览器</p>
+        <div class="server-line">
+          <span id="connBadge" class="badge off">未连接</span>
+          <span id="serverLabel" class="muted"></span>
+        </div>
+      </header>
+
+      <div class="panel">
+        <label>昵称</label>
+        <input id="nick" maxlength="12" placeholder="房间内唯一" autocomplete="nickname" />
+
+        <label>头像</label>
+        <div id="avatars" class="avatar-row"></div>
+
+        <label>房间号（加入 / 重连）</label>
+        <input id="roomCode" maxlength="6" inputmode="numeric" placeholder="6 位房间号" />
+
+        <div class="btn-col">
+          <button id="btnCreate" class="btn gold">创建房间</button>
+          <button id="btnJoin" class="btn ok">加入房间（入座）</button>
+          <button id="btnSpectate" class="btn dark">观战房间</button>
+          <button id="btnLobbyReconnect" class="btn dark">断线重连</button>
+        </div>
+
+        <button id="btnAdvanced" class="linkish" type="button">开房高级设置</button>
+        <div id="advanced" class="advanced hidden">
+          <div class="row2">
+            <div>
+              <label>起始筹码</label>
+              <input id="chips" type="number" value="1000" />
+            </div>
+            <div>
+              <label>大盲</label>
+              <input id="bb" type="number" value="10" />
+            </div>
+          </div>
+          <label>单次加注上限</label>
+          <input id="maxRaise" type="number" value="200" />
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="row-between">
+          <span>在线房间</span>
+          <button id="btnRefresh" class="btn ghost mini" type="button">刷新</button>
+        </div>
+        <div id="roomList" class="room-list muted">暂无房间</div>
+      </div>
+
+      <div class="panel">
+        <div class="row-between">
+          <span>语音声线</span>
+          <button id="btnVoicePreview" class="btn ghost mini" type="button">试听</button>
+        </div>
+        <select id="voiceSelect" class="input select">
+          <option value="fallback||zh_f_0">女声1</option>
+          <option value="fallback||zh_f_1">女声2</option>
+          <option value="fallback||zh_f_2">女声3（软）</option>
+          <option value="fallback||zh_m_0">男声1</option>
+          <option value="fallback||zh_m_1">男声2</option>
+          <option value="fallback||zh_m_2">男声3（沉）</option>
+        </select>
+        <div class="voice-actions">
+          <button id="btnVoiceNext" class="btn dark mini" type="button">换一个</button>
+          <span id="voiceHint" class="muted small">手机若无系统中文包，会用音高区分声线；微信里请用 Safari/Chrome 打开</span>
+        </div>
+      </div>
+
+      <p class="tips">iPhone 请用 Safari 打开（微信内置浏览器常无语音）。点「添加到主屏幕」可像 App 一样全屏玩。</p>
+      <button id="btnLobbyFs" class="btn ghost block-ish" type="button">⛶ 全屏 / 沉浸模式</button>
+    </section>
+
+    <!-- 牌桌：类似欢乐斗地主紧凑布局 -->
+    <section id="table" class="view table-view hidden">
+      <div class="topbar">
+        <div class="top-left">
+          <div id="tbRoom" class="room-no">房号 ----</div>
+          <div id="tbMeta" class="muted small">—</div>
+        </div>
+        <div class="top-actions">
+          <button id="btnFs" class="icon-btn" type="button" title="全屏">⛶</button>
+          <button id="btnTableReconnect" class="icon-btn" type="button" title="手动重连">↻</button>
+          <button id="btnChat" class="icon-btn" type="button" title="聊天">💬</button>
+          <button id="btnRank" class="icon-btn" type="button" title="积分榜">🏆</button>
+          <button id="btnLeave" class="icon-btn" type="button" title="离开">✕</button>
+        </div>
+      </div>
+
+      <!-- 轮到你：倒计时条 -->
+      <div id="turnBanner" class="turn-banner hidden">
+        <div id="bannerRing" class="cd-ring" style="--p:1">
+          <span id="bannerSec">30</span>
+        </div>
+        <span>轮到你行动</span>
+      </div>
+
+      <div class="table-stage">
+        <div class="felt" id="felt">
+          <div id="pot" class="pot">底池 0</div>
+          <div id="board" class="board"></div>
+          <div id="seats"></div>
+          <div id="flight" class="prop-flight hidden">
+            <div class="prop-ball"><span id="flightEmoji">🥚</span></div>
+            <div id="flightBurst" class="prop-burst hidden"></div>
+          </div>
+        </div>
+
+        <!-- 积分榜：左上小浮层，不挡操作 -->
+        <div id="rankPanel" class="rank-float hidden">
+          <div class="rank-title">生涯积分榜</div>
+          <div class="muted small" style="padding:0 8px 6px">净分=兑现+当前-买入（离开不清除）</div>
+          <div id="rankList"></div>
+        </div>
+      </div>
+
+      <div id="hostBar" class="host-bar hidden">
+        <div id="hostInfo" class="muted small"></div>
+        <div class="host-btns">
+          <button id="btnAddBot" class="btn dark">加机器人</button>
+          <button id="btnReady" class="btn gold hidden">准备</button>
+          <button id="btnStart" class="btn gold">开始游戏</button>
+          <button id="btnBroke" class="btn ok hidden">破产补给</button>
+          <button id="btnSitDown" class="btn gold hidden">入座加入牌局</button>
+        </div>
+      </div>
+
+      <button id="btnMic" class="mic-fab" type="button" title="开麦/闭麦">🎤</button>
+
+      <div id="botPickModal" class="modal hidden">
+        <div class="modal-card">
+          <h3>选择机器人名字</h3>
+          <div id="botNameList" class="bot-name-list"></div>
+          <button id="btnBotPickCancel" class="btn dark block">取消</button>
+        </div>
+      </div>
+
+      <div id="actionBar" class="action-bar hidden">
+        <div id="raiseBox" class="raise-box hidden">
+          <div class="quick">
+            <button type="button" data-raise="half">1/2底池</button>
+            <button type="button" data-raise="pot">底池</button>
+            <button type="button" data-raise="max">最大</button>
+          </div>
+          <div class="slider-row">
+            <span id="raiseLabel">加注至 0</span>
+            <input id="raiseSlider" type="range" min="0" max="100" value="0" />
+          </div>
+        </div>
+        <div id="actBtns" class="act-btns"></div>
+      </div>
+    </section>
+
+    <!-- 聊天：从💬按钮延申的小窗 + 快捷语 -->
+    <div id="chatMask" class="prop-mask hidden"></div>
+    <div id="chatPop" class="chat-pop hidden">
+      <div class="chat-pop-title">快捷聊天</div>
+      <div id="quickChats" class="quick-chats"></div>
+      <div id="chatList" class="chat-pop-list"></div>
+      <div class="chat-pop-input">
+        <input id="chatText" maxlength="60" placeholder="说点什么…" />
+        <button id="btnSendChat" class="btn gold mini">发送</button>
+      </div>
+    </div>
+
+    <!-- 道具：头像旁小气泡（斗地主风格） -->
+    <div id="propMask" class="prop-mask hidden"></div>
+    <div id="propPop" class="prop-pop hidden">
+      <div class="prop-pop-arrow" id="propArrow"></div>
+      <div class="prop-pop-title" id="propTitle">互动</div>
+      <div id="propGrid" class="prop-pop-grid"></div>
+    </div>
+
+    <div id="modalResult" class="modal hidden">
+      <div class="modal-card">
+        <h3>本局结果</h3>
+        <div id="resultBody"></div>
+        <button id="btnCloseResult" class="btn gold block">知道了</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- iOS 全屏引导 -->
+    <div id="iosGuide" class="ios-guide hidden">
+      <div class="ios-guide-card">
+        <h3>获得接近 App 的全屏体验</h3>
+        <ol>
+          <li>Safari 底部点 <b>分享</b>（方框↑）</li>
+          <li>选择 <b>添加到主屏幕</b></li>
+          <li>从桌面图标打开即可全屏</li>
+        </ol>
+        <p class="muted small">也可先点「沉浸模式」隐藏多余栏，把牌桌放大。</p>
+        <div class="ios-guide-btns">
+          <button id="btnIosImmerse" class="btn gold">先沉浸模式</button>
+          <button id="btnIosClose" class="btn dark">知道了</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="./sfx.js?v=131"></script>
+  <script src="./voice.js?v=131"></script>
+  <script src="./voice_chat.js?v=131"></script>
+  <script src="./bot_names.js?v=131"></script>
+  <script src="./quick_chat.js?v=131"></script>
+  <script src="./app.js?v=131"></script>
+</body>
+</html>

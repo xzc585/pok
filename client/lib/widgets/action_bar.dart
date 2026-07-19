@@ -37,8 +37,8 @@ class _ActionBarState extends State<ActionBar> {
     final legal = widget.legal;
     final minR = legal.minRaise.toDouble();
     final maxR = legal.maxRaise.toDouble();
-    final raiseValue =
-        (_raiseTo ?? minR).clamp(minR, maxR > minR ? maxR : minR);
+    final raiseCap = maxR >= minR ? maxR : minR;
+    final raiseValue = (_raiseTo ?? minR).clamp(minR, raiseCap);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
@@ -49,22 +49,25 @@ class _ActionBarState extends State<ActionBar> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (legal.raise && maxR > minR) ...[
-            Row(
-              children: [
-                _chipBtn('1/2底池', () {
-                  final t = (widget.pot * 0.5).round().clamp(minR.round(), maxR.round());
-                  setState(() => _raiseTo = t.toDouble());
-                }),
-                const SizedBox(width: 6),
-                _chipBtn('底池', () {
-                  final t = widget.pot.clamp(minR.round(), maxR.round());
-                  setState(() => _raiseTo = t.toDouble());
-                }),
-                const SizedBox(width: 6),
-                _chipBtn('最大', () => setState(() => _raiseTo = maxR)),
-              ],
-            ),
+          if (legal.raise && raiseCap >= minR) ...[
+            if (raiseCap > minR)
+              Row(
+                children: [
+                  _chipBtn('1/2底池', () {
+                    final t = (widget.pot * 0.5)
+                        .round()
+                        .clamp(minR.round(), raiseCap.round());
+                    setState(() => _raiseTo = t.toDouble());
+                  }),
+                  const SizedBox(width: 6),
+                  _chipBtn('底池', () {
+                    final t = widget.pot.clamp(minR.round(), raiseCap.round());
+                    setState(() => _raiseTo = t.toDouble());
+                  }),
+                  const SizedBox(width: 6),
+                  _chipBtn('最大', () => setState(() => _raiseTo = raiseCap)),
+                ],
+              ),
             Row(
               children: [
                 Text(
@@ -74,17 +77,20 @@ class _ActionBarState extends State<ActionBar> {
                     fontSize: 13,
                   ),
                 ),
-                Expanded(
-                  child: Slider(
-                    value: raiseValue,
-                    min: minR,
-                    max: maxR,
-                    divisions: ((maxR - minR) / 5).clamp(1, 100).round(),
-                    activeColor: const Color(0xFFC9A227),
-                    inactiveColor: const Color(0x55C9A227),
-                    onChanged: (v) => setState(() => _raiseTo = v),
-                  ),
-                ),
+                if (raiseCap > minR)
+                  Expanded(
+                    child: Slider(
+                      value: raiseValue,
+                      min: minR,
+                      max: raiseCap,
+                      divisions: ((raiseCap - minR) / 5).clamp(1, 100).round(),
+                      activeColor: const Color(0xFFC9A227),
+                      inactiveColor: const Color(0x55C9A227),
+                      onChanged: (v) => setState(() => _raiseTo = v),
+                    ),
+                  )
+                else
+                  const Spacer(),
               ],
             ),
           ],

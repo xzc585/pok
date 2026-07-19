@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../audio/voice.dart';
 import '../config.dart';
 import '../models/game_models.dart';
 import '../storage/local_prefs.dart';
@@ -17,6 +18,11 @@ class PokClient extends ChangeNotifier {
   WebSocketChannel? _channel;
   StreamSubscription? _sub;
   Timer? _pingTimer;
+  Timer? _reconnectTimer;
+  bool _intentionalClose = false;
+  bool _connecting = false;
+  bool _reconnecting = false;
+  int _reconnectAttempt = 0;
 
   String? playerId;
   String? lastError;
@@ -24,6 +30,9 @@ class PokClient extends ChangeNotifier {
   RoomState? room;
   HandResult? lastHandResult;
   PropEvent? lastProp;
+  /// 语音分片：base64 + mime（他人开麦时）
+  ({int seat, String name, String data, String mime})? lastVoiceChunk;
+  final Set<int> micOnSeats = {};
   /// 需要用户确认是否顶号
   ({String roomCode, String name, String message})? reconnectConflict;
   final List<ChatMessage> liveChat = [];
@@ -31,6 +40,7 @@ class PokClient extends ChangeNotifier {
   List<RoomListItem> roomList = [];
   bool roomListLoading = false;
   bool connected = false;
+  bool autoReconnect = true;
   String serverUrl = '';
   int avatarId = Random().nextInt(12);
   /// 本机自定义头像路径（持久化预览）
@@ -39,11 +49,21 @@ class PokClient extends ChangeNotifier {
   bool _ignoreRoomState = false;
 
   Future<void> connect([String? host]) async {
-    await disconnect(keepSession: true);
+    _connecting = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    await disconnect(keepSession: true, stopAutoReconnect: false);
+    _intentionalClose = false;
     lastError = null;
     reconnectConflict = null;
 
-    var url = (host ?? kDefaultServerHost).trim();
+    var url = (host ??
+            (serverUrl.isNotEmpty
+                ? serverUrl
+                    .replaceFirst(RegExp(r'^wss?://'), '')
+                    .replaceFirst(RegExp(r'/ws$'), '')
+                : kDefaultServerHost))
+        .trim();
     if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
       if (!url.contains('/')) {
         url = 'ws://$url/ws';
@@ -64,6 +84,7 @@ class PokClient extends ChangeNotifier {
       );
       _channel = IOWebSocketChannel(socket);
       connected = true;
+      _reconnectAttempt = 0;
       notifyListeners();
 
       _sub = _channel!.stream.listen(
@@ -72,10 +93,14 @@ class PokClient extends ChangeNotifier {
           lastError = '连接错误: $e';
           connected = false;
           notifyListeners();
+          _scheduleReconnect('error');
         },
         onDone: () {
           connected = false;
           notifyListeners();
+          if (!_intentionalClose && !_connecting) {
+            _scheduleReconnect('done');
+          }
         },
       );
 
@@ -89,10 +114,60 @@ class PokClient extends ChangeNotifier {
       lastError = '无法连接服务器: $e';
       connected = false;
       notifyListeners();
+      if (!_intentionalClose) _scheduleReconnect('connect-fail');
+    } finally {
+      _connecting = false;
     }
   }
 
-  Future<void> disconnect({bool keepSession = false}) async {
+  void _scheduleReconnect(String reason) {
+    if (!autoReconnect ||
+        _intentionalClose ||
+        _connecting ||
+        _reconnectTimer != null) {
+      return;
+    }
+    final delaySec = min(1 << _reconnectAttempt.clamp(0, 4), 16);
+    _reconnectAttempt++;
+    debugPrint('ws schedule reconnect ($reason) in ${delaySec}s');
+    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
+      _reconnectTimer = null;
+      unawaited(tryAutoReconnect());
+    });
+  }
+
+  /// 切回前台 / 掉线后自动重连；若曾在房间则尝试房间重连
+  Future<void> tryAutoReconnect() async {
+    if (!autoReconnect || _intentionalClose || _reconnecting || _connecting) {
+      return;
+    }
+    if (connected) return;
+    _reconnecting = true;
+    try {
+      await connect();
+      if (!connected) return;
+      final name = LocalPrefs.instance.nickname;
+      final code = LocalPrefs.instance.lastRoomCode;
+      final wantRoom = room != null || (playerId != null && code.isNotEmpty);
+      if (wantRoom && name.isNotEmpty && code.isNotEmpty) {
+        reconnectRoom(code, name);
+      } else {
+        listRooms();
+      }
+    } finally {
+      _reconnecting = false;
+    }
+  }
+
+  Future<void> disconnect({
+    bool keepSession = false,
+    bool stopAutoReconnect = true,
+  }) async {
+    if (stopAutoReconnect) {
+      _intentionalClose = true;
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+    }
     _pingTimer?.cancel();
     _pingTimer = null;
     await _sub?.cancel();
@@ -132,15 +207,21 @@ class PokClient extends ChangeNotifier {
     });
   }
 
-  void joinRoom(String roomCode, String name) {
+  void joinRoom(String roomCode, String name, {bool spectate = false}) {
     _allowRoomState();
     send({
       'type': 'join_room',
       'roomCode': roomCode,
       'name': name,
       'avatarId': avatarId,
+      if (spectate) 'spectate': true,
     });
   }
+
+  void spectateRoom(String roomCode, String name) =>
+      joinRoom(roomCode, name, spectate: true);
+
+  void sitDown() => send({'type': 'sit_down'});
 
   void listRooms() {
     roomListLoading = true;
@@ -184,8 +265,19 @@ class PokClient extends ChangeNotifier {
     _ignoreRoomState = false;
   }
 
-  void addBot() => send({'type': 'add_bot'});
+  void addBot([String? name]) => send({
+        'type': 'add_bot',
+        if (name != null && name.isNotEmpty) 'name': name,
+      });
   void removeBot(int seat) => send({'type': 'remove_bot', 'seat': seat});
+
+  void setMic(bool on) => send({'type': 'mic', 'on': on});
+
+  void sendVoiceChunk(String base64Data, {String mime = 'audio/mp4'}) => send({
+        'type': 'voice_chunk',
+        'data': base64Data,
+        'mime': mime,
+      });
   void startGame() => send({'type': 'start_game'});
   void ready() => send({'type': 'ready'});
 
@@ -238,7 +330,14 @@ class PokClient extends ChangeNotifier {
     uploadAvatar(b64, LocalPrefs.instance.avatarMime);
   }
 
-  void chat(String text) => send({'type': 'chat', 'text': text});
+  void chat(String text) {
+    final voice = Voice.instance.getChatVoice()?.toJson();
+    send({
+      'type': 'chat',
+      'text': text,
+      if (voice != null && voice.isNotEmpty) 'voice': voice,
+    });
+  }
 
   void throwProp(int toSeat, String prop) =>
       send({'type': 'throw_prop', 'toSeat': toSeat, 'prop': prop});
@@ -279,6 +378,9 @@ class PokClient extends ChangeNotifier {
           break;
         case 'kicked':
           _ignoreRoomState = true;
+          _intentionalClose = true;
+          _reconnectTimer?.cancel();
+          _reconnectTimer = null;
           kickMessage = data['message'] as String? ?? '你已被顶号下线';
           room = null;
           connected = false;
@@ -332,10 +434,35 @@ class PokClient extends ChangeNotifier {
           lastProp = PropEvent.fromJson(data);
           notifyListeners();
           break;
+        case 'mic':
+          final seat = data['seat'] as int? ?? -1;
+          final on = data['on'] == true;
+          if (seat >= 0) {
+            if (on) {
+              micOnSeats.add(seat);
+            } else {
+              micOnSeats.remove(seat);
+            }
+          }
+          notifyListeners();
+          break;
+        case 'voice_chunk':
+          lastVoiceChunk = (
+            seat: data['seat'] as int? ?? -1,
+            name: data['name'] as String? ?? '',
+            data: data['data'] as String? ?? '',
+            mime: data['mime'] as String? ?? 'audio/webm',
+          );
+          notifyListeners();
+          break;
       }
     } catch (_) {
       lastError = '解析消息失败';
       notifyListeners();
     }
+  }
+
+  void clearVoiceChunk() {
+    lastVoiceChunk = null;
   }
 }

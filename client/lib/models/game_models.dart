@@ -100,6 +100,7 @@ class RoomListItem {
   final int bigBlind;
   final int maxRaise;
   final bool joinable;
+  final bool spectatable;
 
   const RoomListItem({
     required this.roomCode,
@@ -112,6 +113,7 @@ class RoomListItem {
     required this.bigBlind,
     required this.maxRaise,
     required this.joinable,
+    this.spectatable = true,
   });
 
   factory RoomListItem.fromJson(Map<String, dynamic> json) => RoomListItem(
@@ -125,6 +127,7 @@ class RoomListItem {
         bigBlind: json['bigBlind'] as int? ?? 10,
         maxRaise: json['maxRaise'] as int? ?? 200,
         joinable: json['joinable'] as bool? ?? false,
+        spectatable: json['spectatable'] as bool? ?? true,
       );
 
   String get phaseLabel {
@@ -213,25 +216,34 @@ class RankingEntry {
   final String name;
   final int avatarId;
   final int chips;
+  final int net;
+  final int totalBuyIn;
   final bool isBot;
   final bool connected;
+  final bool seated;
 
   const RankingEntry({
     required this.seat,
     required this.name,
     required this.avatarId,
     required this.chips,
+    required this.net,
+    required this.totalBuyIn,
     required this.isBot,
     required this.connected,
+    required this.seated,
   });
 
   factory RankingEntry.fromJson(Map<String, dynamic> json) => RankingEntry(
-        seat: json['seat'] as int,
+        seat: json['seat'] as int? ?? -1,
         name: json['name'] as String,
         avatarId: json['avatarId'] as int? ?? 0,
         chips: json['chips'] as int? ?? 0,
+        net: json['net'] as int? ?? (json['chips'] as int? ?? 0),
+        totalBuyIn: json['totalBuyIn'] as int? ?? 0,
         isBot: json['isBot'] as bool? ?? false,
         connected: json['connected'] as bool? ?? true,
+        seated: json['seated'] as bool? ?? ((json['seat'] as int? ?? -1) >= 0),
       );
 }
 
@@ -242,6 +254,7 @@ class ChatMessage {
   final int avatarId;
   final String text;
   final int ts;
+  final Map<String, dynamic>? voice;
 
   const ChatMessage({
     required this.id,
@@ -250,6 +263,7 @@ class ChatMessage {
     required this.avatarId,
     required this.text,
     required this.ts,
+    this.voice,
   });
 
   factory ChatMessage.fromJson(Map<String, dynamic> json) => ChatMessage(
@@ -259,6 +273,9 @@ class ChatMessage {
         avatarId: json['avatarId'] as int? ?? 0,
         text: json['text'] as String,
         ts: json['ts'] as int? ?? 0,
+        voice: json['voice'] is Map
+            ? Map<String, dynamic>.from(json['voice'] as Map)
+            : null,
       );
 }
 
@@ -328,6 +345,8 @@ class RoomState {
   final bool youReady;
   final int? actionDeadline;
   final int actionTimeoutSec;
+  final bool isSpectator;
+  final int spectatorCount;
 
   const RoomState({
     required this.roomCode,
@@ -349,6 +368,8 @@ class RoomState {
     required this.youReady,
     this.actionDeadline,
     this.actionTimeoutSec = 30,
+    this.isSpectator = false,
+    this.spectatorCount = 0,
   });
 
   factory RoomState.fromJson(Map<String, dynamic> json) {
@@ -393,6 +414,8 @@ class RoomState {
       youReady: json['youReady'] as bool? ?? false,
       actionDeadline: json['actionDeadline'] as int?,
       actionTimeoutSec: json['actionTimeoutSec'] as int? ?? 30,
+      isSpectator: json['isSpectator'] as bool? ?? false,
+      spectatorCount: json['spectatorCount'] as int? ?? 0,
     );
   }
 

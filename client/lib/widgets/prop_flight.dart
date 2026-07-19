@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../models/game_models.dart';
 
+/// 道具飞行动画（对齐 H5：抛物线 + 旋转 + 命中爆开）
 class PropFlightOverlay extends StatefulWidget {
   final PropEvent event;
   final Alignment from;
@@ -23,48 +24,77 @@ class PropFlightOverlay extends StatefulWidget {
 }
 
 class _PropFlightOverlayState extends State<PropFlightOverlay>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c;
+    with TickerProviderStateMixin {
+  late final AnimationController _fly;
+  late final AnimationController _hit;
   late final Animation<double> _t;
   late final Animation<double> _spin;
   late final Animation<double> _scale;
+  late final Animation<double> _arc;
+  late final Animation<double> _hitScale;
+  late final Animation<double> _hitOpacity;
 
   @override
   void initState() {
     super.initState();
-    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
-    _t = CurvedAnimation(parent: _c, curve: Curves.easeInOutCubic);
+    _fly = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    _hit = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 350),
+    );
+
+    _t = CurvedAnimation(parent: _fly, curve: Curves.easeInOutCubic);
     _spin = Tween(begin: 0.0, end: pi * 3).animate(_t);
-    _scale = TweenSequence([
-      TweenSequenceItem(tween: Tween(begin: 0.6, end: 1.3), weight: 40),
-      TweenSequenceItem(tween: Tween(begin: 1.3, end: 1.0), weight: 30),
-      TweenSequenceItem(tween: Tween(begin: 1.0, end: 1.4), weight: 30),
+    _scale = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0.7, end: 1.25), weight: 40),
+      TweenSequenceItem(tween: Tween(begin: 1.25, end: 1.15), weight: 60),
     ]).animate(_t);
-    _c.forward().whenComplete(widget.onDone);
+    // 抛物线抬升（与 H5 translateY(-90rpx) 类似）
+    _arc = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 0.0, end: 0.28), weight: 40),
+      TweenSequenceItem(tween: Tween(begin: 0.28, end: 0.0), weight: 60),
+    ]).animate(_t);
+
+    _hitScale = Tween(begin: 0.4, end: 1.7).animate(
+      CurvedAnimation(parent: _hit, curve: Curves.easeOut),
+    );
+    _hitOpacity = TweenSequence<double>([
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 1.0), weight: 70),
+      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.0), weight: 30),
+    ]).animate(_hit);
+
+    _fly.forward().whenComplete(() {
+      if (!mounted) return;
+      _hit.forward().whenComplete(widget.onDone);
+    });
   }
 
   @override
   void dispose() {
-    _c.dispose();
+    _fly.dispose();
+    _hit.dispose();
     super.dispose();
   }
 
-  IconData get _icon {
+  String get _emoji {
     switch (widget.event.prop) {
       case 'egg':
-        return Icons.egg;
+        return '🥚';
       case 'tomato':
-        return Icons.spa;
+        return '🍅';
       case 'flower':
-        return Icons.local_florist;
+        return '🌸';
       case 'clap':
-        return Icons.front_hand;
+        return '👏';
       case 'beer':
-        return Icons.sports_bar;
+        return '🍺';
       case 'brick':
-        return Icons.square;
+        return '🧱';
       default:
-        return Icons.celebration;
+        return '✨';
     }
   }
 
@@ -91,35 +121,57 @@ class _PropFlightOverlayState extends State<PropFlightOverlay>
   Widget build(BuildContext context) {
     return IgnorePointer(
       child: AnimatedBuilder(
-        animation: _c,
+        animation: Listenable.merge([_fly, _hit]),
         builder: (context, _) {
           final Alignment a = Alignment.lerp(widget.from, widget.to, _t.value)!;
-          // slight arc
-          final arc = sin(_t.value * pi) * 0.25;
-          final pos = Alignment(a.x, a.y - arc);
-          return Align(
-            alignment: pos,
-            child: Transform.rotate(
-              angle: _spin.value,
-              child: Transform.scale(
-                scale: _scale.value,
-                child: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: _color.withValues(alpha: 0.92),
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: _color.withValues(alpha: 0.5),
-                        blurRadius: 12,
-                        spreadRadius: 2,
+          final pos = Alignment(a.x, a.y - _arc.value);
+          final flying = _fly.isAnimating || _fly.value < 1;
+          final hitting = _hit.value > 0;
+
+          return Stack(
+            children: [
+              if (flying || !hitting)
+                Align(
+                  alignment: pos,
+                  child: Opacity(
+                    opacity: hitting ? 0.15 : 1,
+                    child: Transform.rotate(
+                      angle: _spin.value,
+                      child: Transform.scale(
+                        scale: hitting ? 1.55 : _scale.value,
+                        child: Container(
+                          width: 56,
+                          height: 56,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _color.withValues(alpha: 0.92),
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: _color.withValues(alpha: 0.5),
+                                blurRadius: 14,
+                                spreadRadius: 2,
+                              ),
+                            ],
+                          ),
+                          child: Text(_emoji, style: const TextStyle(fontSize: 28)),
+                        ),
                       ),
-                    ],
+                    ),
                   ),
-                  child: Icon(_icon, color: Colors.white, size: 32),
                 ),
-              ),
-            ),
+              if (hitting)
+                Align(
+                  alignment: widget.to,
+                  child: Opacity(
+                    opacity: _hitOpacity.value,
+                    child: Transform.scale(
+                      scale: _hitScale.value,
+                      child: Text(_emoji, style: const TextStyle(fontSize: 40)),
+                    ),
+                  ),
+                ),
+            ],
           );
         },
       ),

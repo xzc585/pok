@@ -13,5 +13,6 @@ ENV PORT=8080
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 COPY --from=build /app/dist ./dist
+COPY public ./public
 EXPOSE 8080
 CMD ["node", "dist/index.js"]
