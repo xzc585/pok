@@ -10,3 +10,8 @@ client/.packages
 **/*.iml
 .idea/
 pok-deploy.tar.gz
+
+# APK 过大，改由服务器托管下载
+pok-release.apk
+server/public/app/*.apk
+
