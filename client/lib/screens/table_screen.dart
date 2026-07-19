@@ -836,7 +836,9 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 4),
               Text(
-                '本会话补筹 ${room.yourRebuyCount}/${room.maxRebuys} 次',
+                chips == 0 && room.yourRebuyCount >= room.maxRebuys
+                    ? '补筹次数已满，确认后将强制开新一局'
+                    : '本会话补筹 ${room.yourRebuyCount}/${room.maxRebuys} 次',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.notoSansSc(
                   color: const Color(0xFF9BB59A),
@@ -871,14 +873,22 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                 style: GoogleFonts.notoSansSc(color: Colors.white70)),
           ),
           TextButton(
-            onPressed: _rebuyBusy
+            onPressed: _rebuyBusy ||
+                    (room.yourRebuyCount >= room.maxRebuys && chips > 0)
                 ? null
                 : () {
                     Navigator.pop(ctx);
-                    _claimRebuy();
+                    _claimRebuy(
+                      forceNewGame: chips == 0 &&
+                          room.yourRebuyCount >= room.maxRebuys,
+                    );
                   },
             child: Text(
-              '确认补筹 +100',
+              chips == 0 && room.yourRebuyCount >= room.maxRebuys
+                  ? '开新一局（补筹已满）'
+                  : room.yourRebuyCount >= room.maxRebuys
+                      ? '已达上限'
+                      : '确认补筹 +100',
               style: GoogleFonts.notoSansSc(
                 color: const Color(0xFFC9A227),
                 fontWeight: FontWeight.w700,
@@ -890,16 +900,18 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _claimRebuy() {
+  void _claimRebuy({bool forceNewGame = false}) {
     if (_rebuyBusy) return;
     _rebuyBusy = true;
     Sfx.instance.click();
     widget.client.claimBrokeBonus();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已申请补筹 +100'),
-          duration: Duration(milliseconds: 1200),
+        SnackBar(
+          content: Text(
+            forceNewGame ? '补筹已满，正在开新一局…' : '已申请补筹 +100',
+          ),
+          duration: const Duration(milliseconds: 1200),
         ),
       );
     }
@@ -911,6 +923,10 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
   Widget _topBar(RoomState room) {
     final offline = !widget.client.connected;
     final canRebuy = room.yourSeat != null && !room.isSpectator;
+    final myChips = _myChips(room);
+    final maxedBroke = canRebuy &&
+        myChips == 0 &&
+        room.yourRebuyCount >= room.maxRebuys;
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
       child: Row(
@@ -969,7 +985,13 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
           ),
           // 固定占位：始终渲染，仅改可用性，避免顶栏左右跳动
           IconButton(
-            tooltip: canRebuy ? '补筹 +100' : '入座后可补筹',
+            tooltip: !canRebuy
+                ? '入座后可补筹'
+                : maxedBroke
+                    ? '已满，将开新一局'
+                    : room.yourRebuyCount >= room.maxRebuys
+                        ? '补筹已满 ${room.yourRebuyCount}/${room.maxRebuys}'
+                        : '补筹 +100（${room.yourRebuyCount}/${room.maxRebuys}）',
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 36, minHeight: 40),

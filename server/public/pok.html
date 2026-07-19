@@ -3147,8 +3147,15 @@ window.QUICK_CHATS = QUICK_CHATS;
     if (!btn) return;
     const room = state.room;
     const seated = !!(room && room.yourSeat != null && !room.isSpectator);
+    const used = room?.yourRebuyCount || 0;
+    const max = room?.maxRebuys || 10;
+    const maxed = seated && used >= max;
+    const chips = myChips();
     btn.disabled = !seated;
-    btn.title = seated ? '补筹 +100' : '入座后可补筹';
+    if (!seated) btn.title = '入座后可补筹';
+    else if (maxed && chips === 0) btn.title = '已满，将开新一局';
+    else if (maxed) btn.title = `补筹已满 ${used}/${max}`;
+    else btn.title = `补筹 +100（${used}/${max}）`;
   }
 
   function myChips() {
@@ -3163,8 +3170,30 @@ window.QUICK_CHATS = QUICK_CHATS;
       toast('入座后才能补筹');
       return;
     }
+    const room = state.room;
     const chips = myChips();
-    $('rebuyHint').textContent = chips == null ? '当前筹码 —' : `当前筹码 ${chips}`;
+    const used = room?.yourRebuyCount || 0;
+    const max = room?.maxRebuys || 10;
+    const maxed = used >= max;
+    const confirmBtn = $('btnRebuyConfirm');
+    if (maxed && chips === 0) {
+      $('rebuyHint').textContent = '补筹次数已满，确认后将强制开新一局';
+      if (confirmBtn) confirmBtn.textContent = '开新一局（补筹已满）';
+    } else if (maxed) {
+      $('rebuyHint').textContent = `补筹已达上限 ${used}/${max}`;
+      if (confirmBtn) {
+        confirmBtn.textContent = '已达上限';
+        confirmBtn.disabled = true;
+      }
+    } else {
+      $('rebuyHint').textContent = chips == null
+        ? `当前筹码 — · 本会话 ${used}/${max}`
+        : `当前筹码 ${chips} · 本会话 ${used}/${max}`;
+      if (confirmBtn) {
+        confirmBtn.textContent = '确认补筹 +100';
+        confirmBtn.disabled = false;
+      }
+    }
     show($('rebuyModal'));
   }
 
@@ -3321,13 +3350,18 @@ window.QUICK_CHATS = QUICK_CHATS;
       if (e.target === $('rebuyModal')) closeRebuyModal();
     };
     $('btnRebuyConfirm').onclick = () => {
-      if (rebuyLock || $('btnRebuy').disabled) return;
+      if (rebuyLock || $('btnRebuy').disabled || $('btnRebuyConfirm').disabled) return;
       sfx()?.click();
       rebuyLock = true;
       const btn = $('btnRebuyConfirm');
       btn.disabled = true;
+      const chips = myChips();
+      const room = state.room;
+      const maxedBroke = !!room
+        && (room.yourRebuyCount || 0) >= (room.maxRebuys || 10)
+        && chips === 0;
       send({ type: 'broke_bonus' });
-      toast('已申请补筹 +100');
+      toast(maxedBroke ? '补筹已满，正在开新一局…' : '已申请补筹 +100');
       closeRebuyModal();
       // 不整桌重绘，等 room_state；短暂锁避免连点卡顿
       setTimeout(() => {

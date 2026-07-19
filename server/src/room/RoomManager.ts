@@ -280,6 +280,10 @@ export class RoomManager {
     }
     const used = room.rebuyCountByName.get(p.name) || 0;
     if (used >= MAX_REBUYS_PER_SESSION) {
+      // 破产且已达上限、又卡在局间：点补筹直接强制开新一局，避免死锁
+      if (p.chips <= 0 && this.maybeForceNewGameForMaxRebuy(room)) {
+        return;
+      }
       this.send(client, {
         type: 'error',
         message: `每人最多补筹 ${MAX_REBUYS_PER_SESSION} 次，已达上限（可开始新局重置）`,
@@ -1245,6 +1249,48 @@ export class RoomManager {
     this.beginHand(room);
   }
 
+  /** 局间（含表决/等待/手间），非牌局进行中 */
+  private isBetweenHands(room: Room): boolean {
+    return (
+      room.sessionEnded ||
+      room.engine.phase === 'waiting' ||
+      room.engine.phase === 'hand_over'
+    );
+  }
+
+  /** 入座真人破产且补筹次数已满（局中离席幽灵不计） */
+  private hasHumanBrokeAtMaxRebuy(room: Room): boolean {
+    return room.engine.seats.some(
+      (p) =>
+        !p.isBot &&
+        p.chips <= 0 &&
+        !room.leftMidHand.has(p.seat) &&
+        (room.rebuyCountByName.get(p.name) || 0) >= MAX_REBUYS_PER_SESSION,
+    );
+  }
+
+  private notifyRoom(room: Room, message: string): void {
+    for (const [, client] of this.clients) {
+      if (client.roomCode !== room.code) continue;
+      this.send(client, { type: 'error', message });
+    }
+  }
+
+  /**
+   * 局间若有人破产且补筹已满 → 与全员「开新一局」相同重置，避免无法准备/开下一手。
+   * 牌局进行中绝不强制。
+   * @returns 是否已强制重置
+   */
+  private maybeForceNewGameForMaxRebuy(room: Room): boolean {
+    if (!this.isBetweenHands(room)) return false;
+    if (!this.hasHumanBrokeAtMaxRebuy(room)) return false;
+    this.clearSessionEndState(room);
+    this.resetSessionStacks(room);
+    this.broadcastAll(room);
+    this.notifyRoom(room, '补筹次数已满，已强制开新一局');
+    return true;
+  }
+
   /**
    * 重置会话筹码与补筹次数（房间生涯榜保留）。
    * 每人先兑现当前筹码，再按起始筹码记一笔新买入。
@@ -1418,6 +1464,7 @@ export class RoomManager {
     }
     const p = room.engine.seats.find((s) => s.seat === seat);
     if (!p || p.chips <= 0) {
+      if (this.maybeForceNewGameForMaxRebuy(room)) return;
       this.send(client, {
         type: 'error',
         message: '请先补筹后再点「准备」',
@@ -1444,6 +1491,9 @@ export class RoomManager {
   }
 
   private enterReadyPhase(room: Room): void {
+    // 「准备继续」后若有人破产且补筹已满，直接开新一局，避免卡死
+    if (this.maybeForceNewGameForMaxRebuy(room)) return;
+
     room.readySeats.clear();
     if (room.autoReadyTimer) clearTimeout(room.autoReadyTimer);
     room.autoReadyTimer = null;
@@ -1483,8 +1533,11 @@ export class RoomManager {
   private tryStartAfterReady(room: Room): void {
     if (room.engine.phase !== 'hand_over') return;
     if (room.sessionEnded) return;
-    // 仍有破产真人：等补筹或离席，不再次触发会话结束表决
-    if (this.hasBrokeHuman(room)) return;
+    // 仍有破产真人：若已无法补筹则强制开新一局，否则等补筹或离席
+    if (this.hasBrokeHuman(room)) {
+      this.maybeForceNewGameForMaxRebuy(room);
+      return;
+    }
     if (!this.allRequiredReady(room)) return;
     // 仍至少 2 人有筹码
     const alive = room.engine.seats.filter((p) => p.chips > 0);
