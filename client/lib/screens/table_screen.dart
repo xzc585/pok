@@ -21,6 +21,7 @@ import '../widgets/hand_history_sheet.dart';
 import '../widgets/player_interaction_sheet.dart';
 import '../widgets/rebuy_sheet.dart';
 import '../widgets/table_tools.dart';
+import '../widgets/standings_sheet.dart';
 import '../widgets/player_avatar.dart';
 import '../widgets/playing_card.dart';
 import '../widgets/prop_flight.dart';
@@ -36,6 +37,7 @@ class TableScreen extends StatefulWidget {
 }
 
 class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
+  static const double _statusHeight = 44;
   final _chatCtrl = TextEditingController();
   final _chatScroll = ScrollController();
   bool _showChat = false;
@@ -72,7 +74,6 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
 
   /// 头像旁道具小窗（斗地主风格）
   SeatModel? _propMenuSeat;
-  bool _sessionEndDialogOpen = false;
   bool _lastSessionEnded = false;
 
   @override
@@ -86,6 +87,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
         online: widget.client.roomReady);
     Voice.instance.enabled = _wasSpeaking && _prefs.announceActions;
     Sfx.instance.enabled = _wasPlaying && _prefs.tableSounds;
+    _showRank = _lastSessionEnded = room?.sessionEnded == true;
     _lastHandNumber = room?.handNumber;
     _lastCurrentSeat = room?.currentSeat;
     _lastChatId = widget.client.liveChat.lastOrNull?.id;
@@ -155,12 +157,15 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     }
 
     final ended = widget.client.room?.sessionEnded == true;
-    if (ended && !_lastSessionEnded) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_showSessionEndDialog());
-      });
+    if (ended != _lastSessionEnded) {
+      _lastSessionEnded = ended;
+      _showRank = ended;
+      if (ended) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        _showTools = _showChat = false;
+        _propMenuSeat = null;
+      }
     }
-    _lastSessionEnded = ended;
 
     if (widget.client.lastProp != null) {
       final p = widget.client.lastProp!;
@@ -196,7 +201,8 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     _scheduleReady(room);
     if (!widget.client.roomReady) {
       _showTools = false;
-      _showChat = _showRank = false;
+      _showChat = false;
+      if (!room.sessionEnded) _showRank = false;
       _propMenuSeat = null;
       if (VoiceRoom.instance.micOn && !_micBusy) unawaited(_toggleMic());
     }
@@ -265,229 +271,14 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     setState(() {});
   }
 
-  Future<void> _showResult(HandResult result) async {
-    if (!mounted) return;
-    final text = result.winners
-        .map((w) => '${w.name} +${w.amount}（${w.handRank}）')
-        .join('\n');
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A2E24),
-        scrollable: true,
-        title: Text('本手结算 · 底池 ${result.pot}',
-            style: TextStyle(color: const Color(0xFFC9A227))),
-        content: Text(text.isEmpty ? '无人获胜' : text,
-            style: TextStyle(color: Colors.white)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('好的', style: TextStyle(color: Color(0xFFC9A227))),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _showSessionEndDialog() async {
-    if (!mounted || _sessionEndDialogOpen) return;
-    final room = widget.client.room;
-    if (room == null || !room.sessionEnded) return;
-    _sessionEndDialogOpen = true;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        return ListenableBuilder(
-          listenable: widget.client,
-          builder: (context, _) {
-            final r = widget.client.room;
-            if (r == null || !r.sessionEnded) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (ctx.mounted && ModalRoute.isCurrentOf(ctx) == true) {
-                  Navigator.of(ctx).pop();
-                }
-              });
-              return const SizedBox.shrink();
-            }
-            final canVote = widget.client.roomReady &&
-                r.yourSeat != null &&
-                !r.isSpectator &&
-                !_leaving;
-            final list = List<RankingEntry>.from(r.ranking);
-            list.sort((a, b) => b.net.compareTo(a.net));
-            final by = r.sessionEndedBy;
-            return AlertDialog(
-              backgroundColor: const Color(0xFF1A2E24),
-              title: Text(
-                '本局结束 · 排行榜',
-                style: TextStyle(
-                  color: const Color(0xFFC9A227),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              content: SizedBox(
-                width: 320,
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        by != null && by.isNotEmpty
-                            ? '$by 筹码归零，游戏结束。须全员一致选择后继续。'
-                            : '有真人筹码归零，游戏结束。须全员一致选择后继续。',
-                        style: TextStyle(
-                          color: const Color(0xFFE8D5A3),
-                          fontSize: 13,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      for (var i = 0; i < list.length; i++)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 3),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 22,
-                                child: Text(
-                                  '${i + 1}',
-                                  style: TextStyle(
-                                    color: const Color(0xFFE8D5A3),
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  '${list[i].name}${list[i].isBot ? '（AI）' : ''}',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                '净${list[i].net >= 0 ? '+' : ''}${list[i].net}',
-                                style: TextStyle(
-                                  color: list[i].net >= 0
-                                      ? const Color(0xFF81C784)
-                                      : const Color(0xFFE57373),
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                '筹${list[i].chips}',
-                                style: TextStyle(
-                                  color: const Color(0xFF9BB59A),
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      const SizedBox(height: 12),
-                      Text(
-                        '各人选择',
-                        style: TextStyle(
-                          color: const Color(0xFFC9A227),
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      for (final v in r.sessionVotes)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: Text(
-                            '${v.name}：${v.choiceLabel}',
-                            style: TextStyle(
-                              color: v.choice == null
-                                  ? const Color(0xFF90A4AE)
-                                  : Colors.white,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      if (r.sessionVoteMismatch) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          '选择不一致，请统一选择（可改选）',
-                          style: TextStyle(
-                            color: const Color(0xFFE57373),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      Text(
-                        '已补 ${r.yourRebuyCount}/${r.maxRebuys} 次 · 每次 +${r.rebuyAmount}',
-                        style: TextStyle(
-                          color: const Color(0xFF9BB59A),
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              actionsAlignment: MainAxisAlignment.spaceBetween,
-              actions: [
-                if (canVote &&
-                    _myChips(r) == 0 &&
-                    r.yourRebuyCount < r.maxRebuys)
-                  FilledButton(
-                      onPressed: () => _showPayQrDialog(r),
-                      child: Text('补筹 +${r.rebuyAmount}')),
-                if (canVote)
-                  TextButton(
-                    onPressed: () {
-                      Sfx.instance.click();
-                      widget.client.sessionChoice('continue');
-                    },
-                    child: Text(
-                      r.yourSessionChoice == 'continue' ? '已选·准备继续' : '准备继续',
-                      style: TextStyle(
-                        color: r.yourSessionChoice == 'continue'
-                            ? const Color(0xFF81C784)
-                            : const Color(0xFFC9A227),
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                if (canVote)
-                  TextButton(
-                    onPressed: () {
-                      Sfx.instance.click();
-                      widget.client.sessionChoice('new_game');
-                    },
-                    child: Text(
-                      r.yourSessionChoice == 'new_game' ? '已选·开新一局' : '开新一局',
-                      style: TextStyle(
-                        color: r.yourSessionChoice == 'new_game'
-                            ? const Color(0xFF81C784)
-                            : const Color(0xFFE8D5A3),
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                if (!widget.client.roomReady)
-                  ConnectionControl(client: widget.client, inRoom: true),
-                if (!canVote)
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    child: Text('关闭', style: TextStyle(color: Colors.white70)),
-                  ),
-              ],
-            );
-          },
-        );
-      },
-    );
-    _sessionEndDialogOpen = false;
+  void _toggleStandings() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    Sfx.instance.click();
+    setState(() {
+      _showRank = !_showRank;
+      _showTools = _showChat = false;
+      _propMenuSeat = null;
+    });
   }
 
   @override
@@ -667,7 +458,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 180),
-      height: 44,
+      height: _statusHeight,
       padding: const EdgeInsets.only(left: 12, right: 5),
       color: myTurn ? const Color(0xFF524424) : const Color(0xFF0C231C),
       child: Row(children: [
@@ -690,7 +481,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
           TextButton.icon(
             icon: const Icon(Icons.emoji_events_outlined, size: 16),
             label: const Text('看结算'),
-            onPressed: () => _showResult(_result!),
+            onPressed: _openHistory,
             style:
                 TextButton.styleFrom(foregroundColor: const Color(0xFFFFDD80)),
           )
@@ -840,7 +631,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                   ),
                 ],
               ]),
-              if (_showRank || _showChat)
+              if (_showChat)
                 Positioned.fill(
                     child: GestureDetector(
                   onTap: () => setState(() {
@@ -848,7 +639,23 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                   }),
                   child: const ColoredBox(color: Color(0x52000000)),
                 )),
-              if (_showRank) _rankPanel(room),
+              if (_showRank)
+                Positioned.fill(
+                    bottom: online && myTurn
+                        ? _statusHeight +
+                            ActionBar.heightFor(room.legalActions!)
+                        : 0,
+                    child: StandingsSheet(
+                      key: ValueKey(room.sessionEnded),
+                      room: room,
+                      lastResult: _result,
+                      client: widget.client,
+                      onClose: _toggleStandings,
+                      hasHistory: _history.entries.isNotEmpty,
+                      onHistory: _openHistory,
+                      rebuyBusy: _rebuyBusy,
+                      onRebuy: () => _showPayQrDialog(room),
+                    )),
               if (_showChat && online) _chatPopover(keyboard),
               if (_showTools)
                 Positioned.fill(
@@ -1177,13 +984,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
-            onPressed: () {
-              Sfx.instance.click();
-              setState(() {
-                _showRank = !_showRank;
-                if (_showRank) _showChat = false;
-              });
-            },
+            onPressed: _toggleStandings,
             icon: Icon(Icons.leaderboard,
                 color: _showRank
                     ? const Color(0xFFC9A227)
@@ -1218,14 +1019,6 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     if (!s.isBot) return n;
     if (n.endsWith('（AI）') || n.endsWith('(AI)')) return n;
     return '$n（AI）';
-  }
-
-  String _displayRankName(RankingEntry r) {
-    final n = r.name;
-    final base = (!r.isBot)
-        ? n
-        : (n.endsWith('（AI）') || n.endsWith('(AI)') ? n : '$n（AI）');
-    return r.seated ? base : '$base·离';
   }
 
   String _phaseLabel(String phase) {
@@ -1303,7 +1096,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
         child: Column(
           children: [
             Text(
-              '本局结束：请在排行榜中统一选择「准备继续」或「开新一局」',
+              '本局已结束，请在积分榜里选择下一步',
               textAlign: TextAlign.center,
               style: TextStyle(color: const Color(0xFFE8D5A3)),
             ),
@@ -1313,7 +1106,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
               child: ElevatedButton(
                 onPressed: () {
                   Sfx.instance.click();
-                  unawaited(_showSessionEndDialog());
+                  _toggleStandings();
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFC9A227),
@@ -1321,7 +1114,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 child: Text(
-                  '打开排行榜表决',
+                  '打开积分榜表决',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
@@ -1646,100 +1439,6 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
       default:
         return a;
     }
-  }
-
-  Widget _rankPanel(RoomState room) {
-    final list = List<RankingEntry>.from(
-      room.ranking.isNotEmpty
-          ? room.ranking
-          : room.seats.map(
-              (s) => RankingEntry(
-                seat: s.seat,
-                name: s.name,
-                avatarId: s.avatarId,
-                chips: s.chips,
-                net: s.chips,
-                totalBuyIn: 0,
-                isBot: s.isBot,
-                connected: s.connected,
-                seated: true,
-              ),
-            ),
-    );
-    list.sort((a, b) => b.net.compareTo(a.net));
-
-    return Positioned(
-      top: 56,
-      bottom: 12,
-      left: 12,
-      child: Align(
-          alignment: Alignment.topLeft,
-          child: Material(
-            color: const Color(0xF0122018),
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-                width: 220,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0x55C9A227)),
-                ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('生涯积分榜（离开不清除）',
-                          style: TextStyle(
-                              color: const Color(0xFFC9A227),
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13)),
-                      const SizedBox(height: 4),
-                      Text('净分=兑现+当前筹码-买入',
-                          style: TextStyle(
-                              color: const Color(0xFF9BB59A), fontSize: 10)),
-                      const SizedBox(height: 8),
-                      for (var i = 0; i < list.length; i++)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 22,
-                                child: Text('${i + 1}',
-                                    style: TextStyle(
-                                        color: const Color(0xFFE8D5A3))),
-                              ),
-                              PlayerAvatar(
-                                  avatarId: list[i].avatarId,
-                                  size: 26,
-                                  offline: !list[i].connected),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  _displayRankName(list[i]),
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      color: Colors.white, fontSize: 12),
-                                ),
-                              ),
-                              Text(
-                                '${list[i].net >= 0 ? '+' : ''}${list[i].net}',
-                                style: TextStyle(
-                                    color: list[i].net >= 0
-                                        ? const Color(0xFF81C784)
-                                        : const Color(0xFFE57373),
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
-                )),
-          )),
-    );
   }
 
   Widget _chatPopover(double keyboard) {

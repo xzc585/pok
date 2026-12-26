@@ -83,7 +83,7 @@ class RebuySheet extends StatelessWidget {
                         ] else
                           Text(
                               reset
-                                  ? '你的筹码已用完，本局补筹次数已满。确认后全桌将重置筹码和战绩，重新开局。'
+                                  ? '你的筹码和补筹次数已用完。开新局后全桌恢复初始筹码，补筹次数清零，累计净分保留。'
                                   : '本局补筹次数已用完。',
                               style: const TextStyle(
                                   color: Color(0xFFFFBE99), height: 1.5)),

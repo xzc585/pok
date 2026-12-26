@@ -244,7 +244,7 @@ class RankingEntry {
         name: json['name'] as String,
         avatarId: json['avatarId'] as int? ?? 0,
         chips: json['chips'] as int? ?? 0,
-        net: json['net'] as int? ?? (json['chips'] as int? ?? 0),
+        net: json['net'] as int? ?? 0,
         totalBuyIn: json['totalBuyIn'] as int? ?? 0,
         isBot: json['isBot'] as bool? ?? false,
         connected: json['connected'] as bool? ?? true,
@@ -382,7 +382,8 @@ class RoomState {
   final int actionTimeoutSec;
   final bool isSpectator;
   final int spectatorCount;
-  /** 真人筹码归零导致本会话结束（表决中） */
+
+  /// 真人筹码归零导致本会话结束（表决中）。
   final bool sessionEnded;
   final String? sessionEndedBy;
   final List<SessionEndVote> sessionVotes;
@@ -445,7 +446,11 @@ class RoomState {
           .map((e) => SeatModel.fromJson(e as Map<String, dynamic>))
           .toList(),
       ranking: (json['ranking'] as List? ?? [])
-          .map((e) => RankingEntry.fromJson(e as Map<String, dynamic>))
+          .whereType<Map<String, dynamic>>()
+          // The avatar card can display a reported net even for older rooms
+          // without buy-in history. Only the full leaderboard requires both.
+          .where((e) => e['net'] is int && e['name'] is String)
+          .map(RankingEntry.fromJson)
           .toList(),
       chat: (json['chat'] as List? ?? [])
           .map((e) => ChatMessage.fromJson(e as Map<String, dynamic>))

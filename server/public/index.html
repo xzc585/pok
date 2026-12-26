@@ -440,48 +440,102 @@ button.av { padding: 0; border: 0; color: inherit; cursor: pointer; }
   font-size: 10px; display: flex; align-items: center; justify-content: center;
 }
 
-/* 小浮层积分榜（左侧，避免挡操作） */
-.rank-float {
-  position: absolute;
-  top: 6px;
-  left: 10px;
-  right: auto;
-  width: 150px;
-  max-height: 200px;
-  overflow: auto;
-  background: rgba(18, 32, 24, 0.94);
-  border: 1px solid rgba(201,162,39,.4);
-  border-radius: 10px;
-  padding: 8px 10px;
-  z-index: 15;
-  box-shadow: 0 6px 18px rgba(0,0,0,.35);
+/* 本桌积分榜，明细独立滚动，表决操作始终可见。 */
+#rankPanel {
+  padding: max(10px, env(safe-area-inset-top, 0px)) 10px max(10px, var(--safe-bottom));
+  background: rgba(2,12,9,.78);
 }
-.rank-title {
-  color: var(--gold);
-  font-size: 13px;
-  font-weight: 700;
-  margin-bottom: 6px;
+.rank-card {
+  width: min(100%, 460px);
+  max-height: 95%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid #806b39;
+  background: #0e251d;
+  box-shadow: 0 12px 40px #0008;
+  font-variant-numeric: tabular-nums;
 }
-.rank-item {
+.rank-head {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 0;
-  font-size: 12px;
-  border-bottom: 1px solid rgba(255,255,255,.05);
+  justify-content: space-between;
+  padding: 14px 12px 14px 18px;
+  background: linear-gradient(120deg, #204838, #132f25);
+  border-bottom: 1px solid #ffffff17;
 }
-.rank-item:last-child { border-bottom: none; }
-.rank-no { width: 14px; color: var(--gold-soft); flex-shrink: 0; }
-.rank-av {
-  width: 20px; height: 20px; border-radius: 50%;
-  flex-shrink: 0; font-size: 9px; font-weight: 700;
-  display: flex; align-items: center; justify-content: center;
+.rank-head h2 { margin: 0 0 4px; font-size: 19px; color: #f4d485; }
+#rankMine:not(:empty) { margin-top: 4px; color: #ffe3a5; font-weight: 600; font-size: 13px; }
+#rankMeta, .rank-note { color: #b6cbc1; font-size: 12px; line-height: 1.5; }
+.rank-note { margin: 10px 4px 0; }
+#btnCloseRank {
+  width: 44px; height: 44px; padding: 0; cursor: pointer;
+  font-size: 24px; color: #e6eee8;
+  background: transparent; border: 0;
 }
-.rank-name {
-  flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.rank-scroll { padding: 10px; overflow-y: auto; overscroll-behavior: contain; }
+#rankSummary, #rankResult { margin: 0 4px 8px; color: var(--gold-soft); font-size: 13px; overflow-wrap: anywhere; }
+#rankResult { color: #93dfb4; }
+#rankSummary:empty, #rankResult:empty { display: none; }
+#rankList { list-style: none; margin: 0; padding: 0; }
+.rank-item {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 10px 8px;
+  border: 1px solid transparent;
+  border-bottom-color: #ffffff12;
 }
-.rank-chips { color: #ffe082; font-weight: 700; flex-shrink: 0; }
+.rank-item.mine { background: #383621; border-color: #ad8c44; border-radius: 10px; }
+.rank-no {
+  text-align: center; color: #dce5de; font: bold 15px Georgia, serif;
+  min-width: 22px; padding: 4px; background: #ffffff10; border-radius: 6px;
+}
+.rank-no.first, .rank-self { background: #ebce83; color: #2b2110; }
+.rank-player, .rank-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; }
+.rank-player, .rank-net, .rank-stats { font-size: 12px; color: #bfd0c5; }
+.rank-player strong { font-size: 15px; color: #fff; overflow-wrap: anywhere; }
+.rank-self { padding: 1px 5px; border-radius: 5px; font-size: 11px; }
+.rank-choice { color: #f3d489; }
+.rank-stats { grid-column: 2 / -1; column-gap: 12px; }
+.rank-net { white-space: nowrap; }
+.rank-net b { font-size: 17px; color: #eaf1ed; }
+.rank-net.gain b { color: #8ae8ae; }
+.rank-net.loss b { color: #ff9996; }
+#sessionVote {
+  padding: 12px;
+  border-top: 1px solid #eac97b45;
+  background: #162e25;
+  max-height: 55%;
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+#sessionVote .rank-note { margin: 5px 0 0; }
+#voteStatus { color: #ffdf8a; font-weight: 700; font-size: 14px; }
+#voteActions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#voteActions .btn { padding: 6px; min-height: 44px; flex: 1 0 100px; font-size: 14px; }
+#voteActions [aria-pressed="true"] { background: #ebce83; color: #231b0e; }
+#btnVoteRebuy { flex-basis: 100% !important; color: #a5efc2; }
+#modalResult .modal-card { width: min(92%, 380px); max-height: 90%; overflow-y: auto; }
+#resultBody .winner { flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+#resultBody .muted { color: #c6dbd0; }
+@media (max-height: 500px) and (min-width: 560px) {
+  #rankPanel.voting .rank-card {
+    display: grid;
+    width: min(100%, 780px);
+    grid-template-columns: 1.3fr 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .rank-head { padding: 6px 12px; }
+  #sessionVote {
+    grid-area: 1 / 2 / 3 / 3;
+    border-top: none;
+    border-left: 1px solid #ffffff17;
+    max-height: none;
+  }
+}
 
 .host-bar, .action-bar {
   z-index: 5;
@@ -814,10 +868,6 @@ button.av { padding: 0; border: 0; color: inherit; cursor: pointer; }
     padding: 8px 12px;
     font-size: 13px;
   }
-  .rank-float {
-    max-height: min(160px, 42dvh);
-    width: 140px;
-  }
   .mic-fab { bottom: 96px; }
   body.immersive .act-btns .btn {
     min-height: 42px;
@@ -960,8 +1010,6 @@ body.landscape .table-stage {
   background: rgba(80,20,20,.55);
   color: #ffcdd2;
 }
-.rank-chips.ok { color: #81C784; }
-.rank-chips.bad { color: #E57373; }
 
   </style>
 </head>
@@ -1052,7 +1100,7 @@ body.landscape .table-stage {
           <button id="btnFs" class="icon-btn" type="button" title="全屏">⛶</button>
           <button id="btnRebuy" class="icon-btn rebuy" type="button" title="补筹" disabled>💰</button>
           <button id="btnChat" class="icon-btn" type="button" title="聊天">💬</button>
-          <button id="btnRank" class="icon-btn" type="button" title="积分榜">🏆</button>
+          <button id="btnRank" class="icon-btn" type="button" title="本桌积分榜" aria-label="本桌积分榜" aria-haspopup="dialog">🏆</button>
           <button id="btnLeave" class="icon-btn" type="button" title="离开">✕</button>
         </div>
       </div>
@@ -1076,12 +1124,6 @@ body.landscape .table-stage {
           </div>
         </div>
 
-        <!-- 积分榜：左上小浮层，不挡操作 -->
-        <div id="rankPanel" class="rank-float hidden">
-          <div class="rank-title">生涯积分榜</div>
-          <div class="muted small" style="padding:0 8px 6px">净分=兑现+当前-买入（离开不清除）</div>
-          <div id="rankList"></div>
-        </div>
       </div>
 
       <div id="hostBar" class="host-bar hidden">
@@ -1091,10 +1133,39 @@ body.landscape .table-stage {
           <button id="btnReady" class="btn gold hidden">准备</button>
           <button id="btnStart" class="btn gold">开始游戏</button>
           <button id="btnSitDown" class="btn gold hidden">入座加入牌局</button>
+          <button id="btnVote" class="btn gold hidden" type="button">局末表决</button>
         </div>
       </div>
 
       <button id="btnMic" class="mic-fab" type="button" title="开麦/闭麦">🎤</button>
+
+      <div id="rankPanel" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rankTitle">
+        <section class="rank-card">
+          <header class="rank-head">
+            <div>
+              <h2 id="rankTitle">本桌积分榜</h2>
+              <div id="rankMeta"></div>
+              <div id="rankMine"></div>
+            </div>
+            <button id="btnCloseRank" type="button" aria-label="关闭积分榜">×</button>
+          </header>
+          <div id="rankScroll" class="rank-scroll">
+            <p id="rankSummary"></p>
+            <div id="rankResult"></div>
+            <ol id="rankList"></ol>
+            <p class="rank-note">净分 = 已兑现 + 当前筹码 − 总买入。同净分并列，离席保留记录。补筹次数按本局统计。</p>
+          </div>
+          <section id="sessionVote" class="hidden" aria-label="局末表决">
+            <div id="voteStatus" role="status"></div>
+            <p class="rank-note">全员一致后生效。选择继续可保留筹码和补筹次数。开新一局重置全桌筹码和补筹次数，保留本桌累计净分。</p>
+            <div id="voteActions">
+              <button id="btnVoteRebuy" type="button" class="btn dark hidden">补筹</button>
+              <button type="button" class="btn dark" data-vote="continue">准备继续</button>
+              <button type="button" class="btn dark" data-vote="new_game">开新一局</button>
+            </div>
+          </section>
+        </section>
+      </div>
 
       <div id="rebuyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rebuyTitle">
         <div class="modal-card rebuy-card">
@@ -1161,9 +1232,10 @@ body.landscape .table-stage {
 
     <div id="modalResult" class="modal hidden">
       <div class="modal-card">
-        <h3>本局结果</h3>
+        <h3>本手结果</h3>
         <div id="resultBody"></div>
-        <button id="btnCloseResult" class="btn gold block">知道了</button>
+        <button id="btnResultRank" class="btn dark block" type="button">本桌积分榜</button>
+        <button id="btnCloseResult" class="btn gold block" type="button">回到牌桌</button>
       </div>
     </div>
 
@@ -2418,6 +2490,7 @@ window.QUICK_CHATS = QUICK_CHATS;
     propPlaying: false,
     showChat: false,
     showRank: false,
+    roomReady: false,
     bubbles: {}, // seat -> text
     bubbleTimers: {},
     cd: { sec: 0, progress: 1 },
@@ -2457,6 +2530,8 @@ window.QUICK_CHATS = QUICK_CHATS;
   function setConnected(on) {
     state.connected = on;
     if (!on) {
+      state.roomReady = false;
+      if (state.showRank) renderRank();
       closeRebuyModal();
       hidePropPop();
     }
@@ -2589,7 +2664,9 @@ window.QUICK_CHATS = QUICK_CHATS;
         {
           const prevPhase = state.lastPhase;
           const prevHand = state.lastHandNumber;
+          const wasVoting = !!state.room?.sessionEnded;
           state.room = normalizeRoom(data.state);
+          state.roomReady = true;
           if (state.room.chat?.length) state.liveChat = state.room.chat.slice();
           // 发牌音效 + 开局口播
           if (state.room.handNumber !== prevHand && state.room.handNumber > 0) {
@@ -2608,6 +2685,7 @@ window.QUICK_CHATS = QUICK_CHATS;
             && state.room.currentSeat === state.room.yourSeat
             && !!state.room.legalActions;
           if (myTurn && !state.wasMyTurn) {
+            closeRank();
             sfx()?.yourTurn();
             voice()?.yourTurn();
           }
@@ -2619,7 +2697,27 @@ window.QUICK_CHATS = QUICK_CHATS;
             sfx()?.join();
             goTable();
           }
-          if (!$('table').classList.contains('hidden')) renderTable();
+          if (!$('table').classList.contains('hidden')) {
+            renderTable();
+            const voting = !!state.room.sessionEnded;
+            if (state.room.handNumber !== prevHand) {
+              $('rankResult').textContent = '';
+              hide($('modalResult'));
+            }
+            if (voting !== wasVoting) {
+              // 服务端通常先发本手结果，再下发表决状态。两者合并到同一个面板。
+              hide($('modalResult'));
+              hide($('botPickModal'));
+              closeRebuyModal();
+              if (voting) openRank();
+              else {
+                closeRank();
+                toast(state.room.phase === 'waiting'
+                  ? '已开新一局，本桌累计净分保留'
+                  : '已选择继续，等待全员准备');
+              }
+            }
+          }
         }
         break;
       case 'hand_result':
@@ -2784,11 +2882,13 @@ window.QUICK_CHATS = QUICK_CHATS;
     show($('lobby'));
     hide($('table'));
     hideChatPop();
-    hide($('rankPanel'));
+    closeRank();
+    hide($('modalResult'));
+    $('rankResult').textContent = '';
     closeRebuyModal();
     hidePropPop();
     state.showChat = false;
-    state.showRank = false;
+    state.roomReady = false;
     window.VoiceChat?.stop();
     updateMicButton();
     updateRebuyButton();
@@ -2802,8 +2902,7 @@ window.QUICK_CHATS = QUICK_CHATS;
 
   function showChatPop() {
     state.showChat = true;
-    state.showRank = false;
-    hide($('rankPanel'));
+    closeRank();
     renderChat();
     renderQuickChats();
     const btn = $('btnChat');
@@ -3028,7 +3127,13 @@ window.QUICK_CHATS = QUICK_CHATS;
     renderSeatsOnly();
     tickCountdown();
 
-    if (room.isWaiting || room.isSpectator) {
+    $('btnVote').classList.toggle('hidden', !room.sessionEnded);
+    if (room.sessionEnded) {
+      show($('hostBar'));
+      for (const id of ['btnAddBot', 'btnStart', 'btnReady', 'btnSitDown']) hide($(id));
+      $('hostInfo').textContent = room.sessionVoteMismatch ? '选择不一致，请改选' : '等待入座玩家一致选择';
+      $('btnVote').textContent = room.isSpectator ? '查看表决' : '局末表决';
+    } else if (room.isWaiting || room.isSpectator) {
       show($('hostBar'));
       if (room.isSpectator) {
         $('hostInfo').textContent = `👁 观战中（围观 ${room.spectatorCount}）· 看不到他人底牌`;
@@ -3084,10 +3189,9 @@ window.QUICK_CHATS = QUICK_CHATS;
     }
 
     renderChat();
-    renderRank();
+    if (state.showRank) renderRank();
     if (state.showChat) showChatPop();
     else hideChatPop();
-    $('rankPanel').classList.toggle('hidden', !state.showRank);
   }
 
   function renderChat() {
@@ -3098,36 +3202,99 @@ window.QUICK_CHATS = QUICK_CHATS;
     el.scrollTop = el.scrollHeight;
   }
 
+  function openRank() {
+    if (!state.room) return;
+    hideChatPop();
+    hidePropPop();
+    hide($('modalResult'));
+    state.showRank = true;
+    renderRank();
+    show($('rankPanel'));
+    $('rankScroll').scrollTop = 0;
+    $('btnCloseRank').focus({ preventScroll: true });
+  }
+
+  function closeRank() {
+    state.showRank = false;
+    hide($('rankPanel'));
+  }
+
   function renderRank() {
     const room = state.room;
-    let list = [];
-    if (room) {
-      list = (room.ranking && room.ranking.length)
-        ? room.ranking.slice()
-        : room.seats.map((s) => ({
-          name: s.name, chips: s.chips, net: s.chips, isBot: s.isBot,
-          avatarId: s.avatarId, connected: s.connected, seated: true,
-        }));
-      list.sort((a, b) => (b.net ?? b.chips) - (a.net ?? a.chips));
-    }
+    if (!room) return;
+    const votes = room.sessionVotes || [];
+    const voteLabel = { continue: '准备继续', new_game: '开新一局' };
+    const voting = !!room.sessionEnded;
+    // 与服务端排序一致，同净分按筹码展示，但不拆开并列名次。
+    const list = room.ranking.length
+      ? room.ranking.slice().sort((a, b) => b.net - a.net || b.chips - a.chips)
+      : room.seats;
+    const mine = !room.isSpectator && room.yourSeat != null
+      ? list.find((r) => r.seat === room.yourSeat) : null;
+    const myPlace = mine?.net != null ? list.findIndex((r) => r.net === mine.net) + 1 : null;
+    $('rankMeta').textContent = `房号 ${room.roomCode} · 第 ${room.handNumber || 0} 手 · ${list.length} 人`;
+    $('rankMine').textContent = myPlace
+      ? `我排第 ${myPlace} 名 · 净分 ${mine.net > 0 ? '+' : ''}${mine.net}` : '';
+    $('rankSummary').textContent = voting ? `${room.sessionEndedBy || '有玩家'} 筹码归零，进入局末表决`
+      : room.isWaiting ? '' : '本手尚未结算，底池筹码暂未计入净分';
+    $('rankResult').classList.toggle('hidden', !voting);
+    let rank = 0;
     $('rankList').innerHTML = list.map((r, i) => {
-      const color = AVATAR_COLORS[(r.avatarId || 0) % 12];
-      const net = r.net != null ? r.net : r.chips;
-      const netCls = net >= 0 ? 'ok' : 'bad';
-      const tag = r.seated === false ? '·离' : '';
-      const nm = displayName(r);
-      return `<div class="rank-item">
-        <span class="rank-no">${i + 1}</span>
-        <span class="rank-av" style="background:${color}">${(r.avatarId || 0) + 1}</span>
-        <span class="rank-name">${escapeHtml(nm)}${tag}</span>
-        <span class="rank-chips ${netCls}">${net >= 0 ? '+' : ''}${net}</span>
-      </div>`;
-    }).join('') || '<div class="muted small">暂无</div>';
+      if (!i || list[i - 1].net !== r.net) rank = i + 1;
+      const status = r.seated === false ? (r.connected ? '离席观战' : '已离席')
+        : r.connected === false ? '离线' : '';
+      const vote = voting && votes.find((v) => v.seat === r.seat);
+      const sign = r.net > 0 ? '+' : '';
+      const color = r.net > 0 ? 'gain' : r.net < 0 ? 'loss' : '';
+      return `<li class="rank-item${r === mine ? ' mine' : ''}">
+        <span class="rank-no${rank === 1 && r.net != null ? ' first' : ''}">${r.net == null ? '—' : rank}</span>
+        <div class="rank-player">
+          <strong>${escapeHtml(displayName(r))}</strong>
+          ${r === mine ? '<span class="rank-self">我</span>' : ''}
+          ${status ? `<span>${status}</span>` : ''}
+          ${vote ? `<span class="rank-choice">${voteLabel[vote.choice] || '待选择'}</span>` : ''}
+        </div>
+        <span class="rank-net ${color}">净分 <b>${sign}${r.net ?? '—'}</b></span>
+        <div class="rank-stats">
+          <span>筹码 ${r.chips}</span><span>总买入 ${r.totalBuyIn ?? '—'}</span>
+          <span>补筹 ${r.rebuyCount ?? '—'} 次</span>
+        </div>
+      </li>`;
+    }).join('') || '<li class="rank-note">暂无积分记录</li>';
+
+    $('sessionVote').classList.toggle('hidden', !voting);
+    $('rankPanel').classList.toggle('voting', voting);
+    if (!voting) return;
+    const seated = room.yourSeat != null && !room.isSpectator;
+    const count = votes.filter((v) => v.choice).length;
+    const status = !state.roomReady ? '正在重连…'
+      : !seated ? '观战中' : room.sessionVoteMismatch ? '选择不一致，请改选'
+        : room.yourSessionChoice ? '等待其他玩家，可改选' : '请选择下一步';
+    $('voteStatus').textContent = `${count}/${votes.length} 已选择 · ${status}`;
+    $('voteActions').classList.toggle('hidden', !seated);
+    for (const button of $('voteActions').querySelectorAll('[data-vote]')) {
+      const choice = button.dataset.vote;
+      const selected = room.yourSessionChoice === choice;
+      button.setAttribute('aria-pressed', String(selected));
+      button.textContent = (selected ? '✓ ' : '') + voteLabel[choice];
+      button.disabled = !state.roomReady || !seated;
+    }
+    const info = rebuyInfo();
+    const canRebuy = state.roomReady && info && !info.chips && !info.maxed;
+    $('btnVoteRebuy').classList.toggle('hidden', !canRebuy);
+    if (canRebuy) $('btnVoteRebuy').textContent = `补筹 +${info.amount}`;
   }
 
   function showResult(result) {
-    if (!result) return;
+    if (!result || !state.room || (result.roomCode && result.roomCode !== state.room.roomCode)) return;
+    $('rankResult').textContent = (result.winners || []).map((w) =>
+      `${w.name} +${w.amount} ${w.handRank || ''}`
+    ).join(' · ');
+    if (state.room.sessionEnded) return;
     hidePropPop();
+    closeRank();
+    closeRebuyModal();
+    hideChatPop();
     $('resultBody').innerHTML = (result.winners || []).map((w) =>
       `<div class="winner"><span>${escapeHtml(w.name)} +${w.amount}</span><span class="muted">${escapeHtml(w.handRank || '')}</span></div>`
     ).join('') || '<div class="muted">无结果</div>';
@@ -3539,17 +3706,28 @@ window.QUICK_CHATS = QUICK_CHATS;
       sendChatText(list[i] || chip.textContent || '', true);
     };
 
-    // 积分榜：左侧小浮层
-    $('btnRank').onclick = () => {
+    $('btnRank').onclick = $('btnVote').onclick = $('btnResultRank').onclick = () => {
       sfx()?.click();
-      state.showRank = !state.showRank;
-      if (state.showRank) {
-        hideChatPop();
-        renderRank();
-        show($('rankPanel'));
-      } else {
-        hide($('rankPanel'));
-      }
+      openRank();
+    };
+    $('btnCloseRank').onclick = closeRank;
+    $('rankPanel').onclick = (e) => {
+      if (e.target === $('rankPanel')) closeRank();
+    };
+    document.addEventListener('keydown', (e) => {
+      if (state.showRank && e.key === 'Escape') closeRank();
+    });
+    $('voteActions').onclick = (e) => {
+      const button = e.target.closest('[data-vote]');
+      const room = state.room;
+      if (!button || !state.roomReady || !room?.sessionEnded || room.isSpectator ||
+          room.yourSeat == null || button.dataset.vote === room.yourSessionChoice) return;
+      sfx()?.click();
+      send({ type: 'session_choice', choice: button.dataset.vote });
+    };
+    $('btnVoteRebuy').onclick = () => {
+      closeRank();
+      openRebuyModal();
     };
 
     $('btnSendChat').onclick = () => {

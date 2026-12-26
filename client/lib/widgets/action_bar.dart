@@ -8,6 +8,9 @@ const _green = Color(0xFF21634C);
 const _red = Color(0xFF692F3B);
 
 class ActionBar extends StatefulWidget {
+  static double heightFor(LegalActions legal) =>
+      legal.raise && legal.maxRaise > legal.minRaise ? 144 : 78;
+
   const ActionBar({
     super.key,
     required this.room,
@@ -100,7 +103,7 @@ class _ActionBarState extends State<ActionBar> {
         : legal.maxRaise;
     final pending = _confirm;
     return Container(
-      height: adjustable ? 144 : 78,
+      height: ActionBar.heightFor(legal),
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
       decoration: const BoxDecoration(
         gradient: LinearGradient(

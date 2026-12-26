@@ -51,13 +51,24 @@ class _PokAppState extends State<PokApp> {
           surface: const Color(0xFF0B1F16),
         ),
       ),
-      home: _splashDone
-          ? LobbyScreen(client: client)
-          : SplashAdScreen(
-              onFinished: () {
-                if (mounted) setState(() => _splashDone = true);
-              },
-            ),
+      home: Builder(builder: (context) {
+        return AnimatedSwitcher(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          switchInCurve: Curves.easeOut,
+          switchOutCurve: Curves.easeIn,
+          child: _splashDone
+              ? LobbyScreen(client: client)
+              : SplashAdScreen(
+                  onFinished: () {
+                    if (mounted && !_splashDone) {
+                      setState(() => _splashDone = true);
+                    }
+                  },
+                ),
+        );
+      }),
     );
   }
 }

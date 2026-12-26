@@ -420,48 +420,102 @@ button.av { padding: 0; border: 0; color: inherit; cursor: pointer; }
   font-size: 10px; display: flex; align-items: center; justify-content: center;
 }
 
-/* 小浮层积分榜（左侧，避免挡操作） */
-.rank-float {
-  position: absolute;
-  top: 6px;
-  left: 10px;
-  right: auto;
-  width: 150px;
-  max-height: 200px;
-  overflow: auto;
-  background: rgba(18, 32, 24, 0.94);
-  border: 1px solid rgba(201,162,39,.4);
-  border-radius: 10px;
-  padding: 8px 10px;
-  z-index: 15;
-  box-shadow: 0 6px 18px rgba(0,0,0,.35);
+/* 本桌积分榜，明细独立滚动，表决操作始终可见。 */
+#rankPanel {
+  padding: max(10px, env(safe-area-inset-top, 0px)) 10px max(10px, var(--safe-bottom));
+  background: rgba(2,12,9,.78);
 }
-.rank-title {
-  color: var(--gold);
-  font-size: 13px;
-  font-weight: 700;
-  margin-bottom: 6px;
+.rank-card {
+  width: min(100%, 460px);
+  max-height: 95%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid #806b39;
+  background: #0e251d;
+  box-shadow: 0 12px 40px #0008;
+  font-variant-numeric: tabular-nums;
 }
-.rank-item {
+.rank-head {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 0;
-  font-size: 12px;
-  border-bottom: 1px solid rgba(255,255,255,.05);
+  justify-content: space-between;
+  padding: 14px 12px 14px 18px;
+  background: linear-gradient(120deg, #204838, #132f25);
+  border-bottom: 1px solid #ffffff17;
 }
-.rank-item:last-child { border-bottom: none; }
-.rank-no { width: 14px; color: var(--gold-soft); flex-shrink: 0; }
-.rank-av {
-  width: 20px; height: 20px; border-radius: 50%;
-  flex-shrink: 0; font-size: 9px; font-weight: 700;
-  display: flex; align-items: center; justify-content: center;
+.rank-head h2 { margin: 0 0 4px; font-size: 19px; color: #f4d485; }
+#rankMine:not(:empty) { margin-top: 4px; color: #ffe3a5; font-weight: 600; font-size: 13px; }
+#rankMeta, .rank-note { color: #b6cbc1; font-size: 12px; line-height: 1.5; }
+.rank-note { margin: 10px 4px 0; }
+#btnCloseRank {
+  width: 44px; height: 44px; padding: 0; cursor: pointer;
+  font-size: 24px; color: #e6eee8;
+  background: transparent; border: 0;
 }
-.rank-name {
-  flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.rank-scroll { padding: 10px; overflow-y: auto; overscroll-behavior: contain; }
+#rankSummary, #rankResult { margin: 0 4px 8px; color: var(--gold-soft); font-size: 13px; overflow-wrap: anywhere; }
+#rankResult { color: #93dfb4; }
+#rankSummary:empty, #rankResult:empty { display: none; }
+#rankList { list-style: none; margin: 0; padding: 0; }
+.rank-item {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 10px 8px;
+  border: 1px solid transparent;
+  border-bottom-color: #ffffff12;
 }
-.rank-chips { color: #ffe082; font-weight: 700; flex-shrink: 0; }
+.rank-item.mine { background: #383621; border-color: #ad8c44; border-radius: 10px; }
+.rank-no {
+  text-align: center; color: #dce5de; font: bold 15px Georgia, serif;
+  min-width: 22px; padding: 4px; background: #ffffff10; border-radius: 6px;
+}
+.rank-no.first, .rank-self { background: #ebce83; color: #2b2110; }
+.rank-player, .rank-stats { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; }
+.rank-player, .rank-net, .rank-stats { font-size: 12px; color: #bfd0c5; }
+.rank-player strong { font-size: 15px; color: #fff; overflow-wrap: anywhere; }
+.rank-self { padding: 1px 5px; border-radius: 5px; font-size: 11px; }
+.rank-choice { color: #f3d489; }
+.rank-stats { grid-column: 2 / -1; column-gap: 12px; }
+.rank-net { white-space: nowrap; }
+.rank-net b { font-size: 17px; color: #eaf1ed; }
+.rank-net.gain b { color: #8ae8ae; }
+.rank-net.loss b { color: #ff9996; }
+#sessionVote {
+  padding: 12px;
+  border-top: 1px solid #eac97b45;
+  background: #162e25;
+  max-height: 55%;
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+#sessionVote .rank-note { margin: 5px 0 0; }
+#voteStatus { color: #ffdf8a; font-weight: 700; font-size: 14px; }
+#voteActions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#voteActions .btn { padding: 6px; min-height: 44px; flex: 1 0 100px; font-size: 14px; }
+#voteActions [aria-pressed="true"] { background: #ebce83; color: #231b0e; }
+#btnVoteRebuy { flex-basis: 100% !important; color: #a5efc2; }
+#modalResult .modal-card { width: min(92%, 380px); max-height: 90%; overflow-y: auto; }
+#resultBody .winner { flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+#resultBody .muted { color: #c6dbd0; }
+@media (max-height: 500px) and (min-width: 560px) {
+  #rankPanel.voting .rank-card {
+    display: grid;
+    width: min(100%, 780px);
+    grid-template-columns: 1.3fr 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .rank-head { padding: 6px 12px; }
+  #sessionVote {
+    grid-area: 1 / 2 / 3 / 3;
+    border-top: none;
+    border-left: 1px solid #ffffff17;
+    max-height: none;
+  }
+}
 
 .host-bar, .action-bar {
   z-index: 5;
@@ -794,10 +848,6 @@ button.av { padding: 0; border: 0; color: inherit; cursor: pointer; }
     padding: 8px 12px;
     font-size: 13px;
   }
-  .rank-float {
-    max-height: min(160px, 42dvh);
-    width: 140px;
-  }
   .mic-fab { bottom: 96px; }
   body.immersive .act-btns .btn {
     min-height: 42px;
@@ -940,5 +990,3 @@ body.landscape .table-stage {
   background: rgba(80,20,20,.55);
   color: #ffcdd2;
 }
-.rank-chips.ok { color: #81C784; }
-.rank-chips.bad { color: #E57373; }

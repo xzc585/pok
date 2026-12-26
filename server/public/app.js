@@ -171,6 +171,7 @@
     propPlaying: false,
     showChat: false,
     showRank: false,
+    roomReady: false,
     bubbles: {}, // seat -> text
     bubbleTimers: {},
     cd: { sec: 0, progress: 1 },
@@ -210,6 +211,8 @@
   function setConnected(on) {
     state.connected = on;
     if (!on) {
+      state.roomReady = false;
+      if (state.showRank) renderRank();
       closeRebuyModal();
       hidePropPop();
     }
@@ -342,7 +345,9 @@
         {
           const prevPhase = state.lastPhase;
           const prevHand = state.lastHandNumber;
+          const wasVoting = !!state.room?.sessionEnded;
           state.room = normalizeRoom(data.state);
+          state.roomReady = true;
           if (state.room.chat?.length) state.liveChat = state.room.chat.slice();
           // 发牌音效 + 开局口播
           if (state.room.handNumber !== prevHand && state.room.handNumber > 0) {
@@ -361,6 +366,7 @@
             && state.room.currentSeat === state.room.yourSeat
             && !!state.room.legalActions;
           if (myTurn && !state.wasMyTurn) {
+            closeRank();
             sfx()?.yourTurn();
             voice()?.yourTurn();
           }
@@ -372,7 +378,27 @@
             sfx()?.join();
             goTable();
           }
-          if (!$('table').classList.contains('hidden')) renderTable();
+          if (!$('table').classList.contains('hidden')) {
+            renderTable();
+            const voting = !!state.room.sessionEnded;
+            if (state.room.handNumber !== prevHand) {
+              $('rankResult').textContent = '';
+              hide($('modalResult'));
+            }
+            if (voting !== wasVoting) {
+              // 服务端通常先发本手结果，再下发表决状态。两者合并到同一个面板。
+              hide($('modalResult'));
+              hide($('botPickModal'));
+              closeRebuyModal();
+              if (voting) openRank();
+              else {
+                closeRank();
+                toast(state.room.phase === 'waiting'
+                  ? '已开新一局，本桌累计净分保留'
+                  : '已选择继续，等待全员准备');
+              }
+            }
+          }
         }
         break;
       case 'hand_result':
@@ -537,11 +563,13 @@
     show($('lobby'));
     hide($('table'));
     hideChatPop();
-    hide($('rankPanel'));
+    closeRank();
+    hide($('modalResult'));
+    $('rankResult').textContent = '';
     closeRebuyModal();
     hidePropPop();
     state.showChat = false;
-    state.showRank = false;
+    state.roomReady = false;
     window.VoiceChat?.stop();
     updateMicButton();
     updateRebuyButton();
@@ -555,8 +583,7 @@
 
   function showChatPop() {
     state.showChat = true;
-    state.showRank = false;
-    hide($('rankPanel'));
+    closeRank();
     renderChat();
     renderQuickChats();
     const btn = $('btnChat');
@@ -781,7 +808,13 @@
     renderSeatsOnly();
     tickCountdown();
 
-    if (room.isWaiting || room.isSpectator) {
+    $('btnVote').classList.toggle('hidden', !room.sessionEnded);
+    if (room.sessionEnded) {
+      show($('hostBar'));
+      for (const id of ['btnAddBot', 'btnStart', 'btnReady', 'btnSitDown']) hide($(id));
+      $('hostInfo').textContent = room.sessionVoteMismatch ? '选择不一致，请改选' : '等待入座玩家一致选择';
+      $('btnVote').textContent = room.isSpectator ? '查看表决' : '局末表决';
+    } else if (room.isWaiting || room.isSpectator) {
       show($('hostBar'));
       if (room.isSpectator) {
         $('hostInfo').textContent = `👁 观战中（围观 ${room.spectatorCount}）· 看不到他人底牌`;
@@ -837,10 +870,9 @@
     }
 
     renderChat();
-    renderRank();
+    if (state.showRank) renderRank();
     if (state.showChat) showChatPop();
     else hideChatPop();
-    $('rankPanel').classList.toggle('hidden', !state.showRank);
   }
 
   function renderChat() {
@@ -851,36 +883,99 @@
     el.scrollTop = el.scrollHeight;
   }
 
+  function openRank() {
+    if (!state.room) return;
+    hideChatPop();
+    hidePropPop();
+    hide($('modalResult'));
+    state.showRank = true;
+    renderRank();
+    show($('rankPanel'));
+    $('rankScroll').scrollTop = 0;
+    $('btnCloseRank').focus({ preventScroll: true });
+  }
+
+  function closeRank() {
+    state.showRank = false;
+    hide($('rankPanel'));
+  }
+
   function renderRank() {
     const room = state.room;
-    let list = [];
-    if (room) {
-      list = (room.ranking && room.ranking.length)
-        ? room.ranking.slice()
-        : room.seats.map((s) => ({
-          name: s.name, chips: s.chips, net: s.chips, isBot: s.isBot,
-          avatarId: s.avatarId, connected: s.connected, seated: true,
-        }));
-      list.sort((a, b) => (b.net ?? b.chips) - (a.net ?? a.chips));
-    }
+    if (!room) return;
+    const votes = room.sessionVotes || [];
+    const voteLabel = { continue: '准备继续', new_game: '开新一局' };
+    const voting = !!room.sessionEnded;
+    // 与服务端排序一致，同净分按筹码展示，但不拆开并列名次。
+    const list = room.ranking.length
+      ? room.ranking.slice().sort((a, b) => b.net - a.net || b.chips - a.chips)
+      : room.seats;
+    const mine = !room.isSpectator && room.yourSeat != null
+      ? list.find((r) => r.seat === room.yourSeat) : null;
+    const myPlace = mine?.net != null ? list.findIndex((r) => r.net === mine.net) + 1 : null;
+    $('rankMeta').textContent = `房号 ${room.roomCode} · 第 ${room.handNumber || 0} 手 · ${list.length} 人`;
+    $('rankMine').textContent = myPlace
+      ? `我排第 ${myPlace} 名 · 净分 ${mine.net > 0 ? '+' : ''}${mine.net}` : '';
+    $('rankSummary').textContent = voting ? `${room.sessionEndedBy || '有玩家'} 筹码归零，进入局末表决`
+      : room.isWaiting ? '' : '本手尚未结算，底池筹码暂未计入净分';
+    $('rankResult').classList.toggle('hidden', !voting);
+    let rank = 0;
     $('rankList').innerHTML = list.map((r, i) => {
-      const color = AVATAR_COLORS[(r.avatarId || 0) % 12];
-      const net = r.net != null ? r.net : r.chips;
-      const netCls = net >= 0 ? 'ok' : 'bad';
-      const tag = r.seated === false ? '·离' : '';
-      const nm = displayName(r);
-      return `<div class="rank-item">
-        <span class="rank-no">${i + 1}</span>
-        <span class="rank-av" style="background:${color}">${(r.avatarId || 0) + 1}</span>
-        <span class="rank-name">${escapeHtml(nm)}${tag}</span>
-        <span class="rank-chips ${netCls}">${net >= 0 ? '+' : ''}${net}</span>
-      </div>`;
-    }).join('') || '<div class="muted small">暂无</div>';
+      if (!i || list[i - 1].net !== r.net) rank = i + 1;
+      const status = r.seated === false ? (r.connected ? '离席观战' : '已离席')
+        : r.connected === false ? '离线' : '';
+      const vote = voting && votes.find((v) => v.seat === r.seat);
+      const sign = r.net > 0 ? '+' : '';
+      const color = r.net > 0 ? 'gain' : r.net < 0 ? 'loss' : '';
+      return `<li class="rank-item${r === mine ? ' mine' : ''}">
+        <span class="rank-no${rank === 1 && r.net != null ? ' first' : ''}">${r.net == null ? '—' : rank}</span>
+        <div class="rank-player">
+          <strong>${escapeHtml(displayName(r))}</strong>
+          ${r === mine ? '<span class="rank-self">我</span>' : ''}
+          ${status ? `<span>${status}</span>` : ''}
+          ${vote ? `<span class="rank-choice">${voteLabel[vote.choice] || '待选择'}</span>` : ''}
+        </div>
+        <span class="rank-net ${color}">净分 <b>${sign}${r.net ?? '—'}</b></span>
+        <div class="rank-stats">
+          <span>筹码 ${r.chips}</span><span>总买入 ${r.totalBuyIn ?? '—'}</span>
+          <span>补筹 ${r.rebuyCount ?? '—'} 次</span>
+        </div>
+      </li>`;
+    }).join('') || '<li class="rank-note">暂无积分记录</li>';
+
+    $('sessionVote').classList.toggle('hidden', !voting);
+    $('rankPanel').classList.toggle('voting', voting);
+    if (!voting) return;
+    const seated = room.yourSeat != null && !room.isSpectator;
+    const count = votes.filter((v) => v.choice).length;
+    const status = !state.roomReady ? '正在重连…'
+      : !seated ? '观战中' : room.sessionVoteMismatch ? '选择不一致，请改选'
+        : room.yourSessionChoice ? '等待其他玩家，可改选' : '请选择下一步';
+    $('voteStatus').textContent = `${count}/${votes.length} 已选择 · ${status}`;
+    $('voteActions').classList.toggle('hidden', !seated);
+    for (const button of $('voteActions').querySelectorAll('[data-vote]')) {
+      const choice = button.dataset.vote;
+      const selected = room.yourSessionChoice === choice;
+      button.setAttribute('aria-pressed', String(selected));
+      button.textContent = (selected ? '✓ ' : '') + voteLabel[choice];
+      button.disabled = !state.roomReady || !seated;
+    }
+    const info = rebuyInfo();
+    const canRebuy = state.roomReady && info && !info.chips && !info.maxed;
+    $('btnVoteRebuy').classList.toggle('hidden', !canRebuy);
+    if (canRebuy) $('btnVoteRebuy').textContent = `补筹 +${info.amount}`;
   }
 
   function showResult(result) {
-    if (!result) return;
+    if (!result || !state.room || (result.roomCode && result.roomCode !== state.room.roomCode)) return;
+    $('rankResult').textContent = (result.winners || []).map((w) =>
+      `${w.name} +${w.amount} ${w.handRank || ''}`
+    ).join(' · ');
+    if (state.room.sessionEnded) return;
     hidePropPop();
+    closeRank();
+    closeRebuyModal();
+    hideChatPop();
     $('resultBody').innerHTML = (result.winners || []).map((w) =>
       `<div class="winner"><span>${escapeHtml(w.name)} +${w.amount}</span><span class="muted">${escapeHtml(w.handRank || '')}</span></div>`
     ).join('') || '<div class="muted">无结果</div>';
@@ -1292,17 +1387,28 @@
       sendChatText(list[i] || chip.textContent || '', true);
     };
 
-    // 积分榜：左侧小浮层
-    $('btnRank').onclick = () => {
+    $('btnRank').onclick = $('btnVote').onclick = $('btnResultRank').onclick = () => {
       sfx()?.click();
-      state.showRank = !state.showRank;
-      if (state.showRank) {
-        hideChatPop();
-        renderRank();
-        show($('rankPanel'));
-      } else {
-        hide($('rankPanel'));
-      }
+      openRank();
+    };
+    $('btnCloseRank').onclick = closeRank;
+    $('rankPanel').onclick = (e) => {
+      if (e.target === $('rankPanel')) closeRank();
+    };
+    document.addEventListener('keydown', (e) => {
+      if (state.showRank && e.key === 'Escape') closeRank();
+    });
+    $('voteActions').onclick = (e) => {
+      const button = e.target.closest('[data-vote]');
+      const room = state.room;
+      if (!button || !state.roomReady || !room?.sessionEnded || room.isSpectator ||
+          room.yourSeat == null || button.dataset.vote === room.yourSessionChoice) return;
+      sfx()?.click();
+      send({ type: 'session_choice', choice: button.dataset.vote });
+    };
+    $('btnVoteRebuy').onclick = () => {
+      closeRank();
+      openRebuyModal();
     };
 
     $('btnSendChat').onclick = () => {

@@ -1,7 +1,7 @@
 name: pok_client
 description: ?????????
 publish_to: 'none'
-version: 1.4.13+21
+version: 1.4.14+22
 
 environment:
   sdk: '>=3.2.0 <4.0.0'
@@ -11,7 +11,6 @@ dependencies:
     sdk: flutter
   crypto: ^3.0.8
   web_socket_channel: ^3.0.1
-  google_fonts: ^6.2.1
   audioplayers: ^6.1.0
   flutter_tts: ^4.2.0
   image_picker: ^1.1.2
@@ -38,5 +37,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/sounds/
-    - assets/images/
+    - assets/images/pay_qr.jpg
     - assets/tts/vits-piper-zh_CN-xiao_ya-medium-int8/
