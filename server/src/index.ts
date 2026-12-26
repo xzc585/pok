@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { AVATAR_DIR, ensureAvatarDir } from './avatarStore.js';
 import { RoomManager } from './room/RoomManager.js';
+import { serveHtml } from './htmlResponse.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -182,22 +183,27 @@ const server = http.createServer((req, res) => {
   }
 
   // H5 静态页（iPhone Safari / 浏览器）
-  const file = safePublicFile(url.pathname);
-  if (file && fs.existsSync(file) && fs.statSync(file).isFile()) {
+  const requested = safePublicFile(url.pathname);
+  const file = requested && fs.statSync(requested, { throwIfNoEntry: false })?.isFile()
+    ? requested : null;
+  if (file && path.extname(file).toLowerCase() !== '.html') {
     const ext = path.extname(file).toLowerCase();
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
+      'Cache-Control': path.basename(file) === 'version.json' ? 'no-store' : 'public, max-age=300',
     });
     fs.createReadStream(file).pipe(res);
     return;
   }
 
-  // SPA 回退
-  const index = path.join(PUBLIC_DIR, 'index.html');
-  if (fs.existsSync(index)) {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-    fs.createReadStream(index).pipe(res);
+  // 两个 HTML 入口与 SPA 回退共用压缩和缓存校验。
+  const index = file ?? path.join(PUBLIC_DIR, 'index.html');
+  if (file || fs.existsSync(index)) {
+    void serveHtml(req, res, index).catch(() => {
+      if (res.destroyed || res.writableEnded) return;
+      res.writeHead(503, { 'Cache-Control': 'no-store' });
+      res.end('Page temporarily unavailable');
+    });
     return;
   }
 
