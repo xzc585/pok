@@ -23,6 +23,124 @@ function makePlayer(seat: number, name: string, isBot = false): SeatPlayer {
   };
 }
 
+describe('结算复盘', () => {
+  it('只记录成功的公开动作，最后一次弃牌和返还按先后顺序入账，下一手相互独立', () => {
+    const e = new PokerEngine();
+    e.seats = [makePlayer(0, '甲'), makePlayer(3, '乙', true)];
+    e.startHand();
+    assert.equal(e.applyAction(0, 'check').ok, false);
+    assert.equal(e.applyAction(3, 'raise', 30).ok, false);
+    assert.ok(e.applyAction(0, 'call').ok);
+    assert.ok(e.applyAction(3, 'all_in').ok);
+    assert.ok(e.applyAction(0, 'fold', undefined, 'timeout').ok);
+    const first = e.lastResult!;
+    assert.equal(first.handNumber, 1);
+    assert.equal(first.pot, 20);
+    assert.equal(first.winners[0].amount, 20);
+    assert.equal(first.winners[0].potIndex, 0);
+    assert.equal(e.seats[1].chips, STARTING_CHIPS + 10);
+    assert.deepEqual(first.actions, [
+      { phase: 'preflop', seat: 0, name: '甲', action: 'small_blind', paid: 5, to: 5, pot: 5, source: 'system' },
+      { phase: 'preflop', seat: 3, name: '乙', action: 'big_blind', paid: 10, to: 10, pot: 15, source: 'system' },
+      { phase: 'preflop', seat: 0, name: '甲', action: 'call', paid: 5, to: 10, pot: 20, source: 'player' },
+      { phase: 'preflop', seat: 3, name: '乙', action: 'cap', paid: 200, to: 210, pot: 220, source: 'bot' },
+      { phase: 'preflop', seat: 0, name: '甲', action: 'fold', paid: 0, to: 10, pot: 220, source: 'timeout' },
+      { phase: 'preflop', seat: 3, name: '乙', action: 'refund', paid: 200, to: 10, pot: 20, source: 'system' },
+    ]);
+
+    e.startHand();
+    assert.equal(e.lastResult, null);
+    assert.ok(e.applyAction(3, 'fold', undefined, 'leave').ok);
+    const second = e.lastResult as typeof first | null;
+    assert.equal(second?.handNumber, 2);
+    assert.equal(second?.actions?.length, 4);
+    assert.equal(second?.actions?.[2].source, 'leave');
+    assert.equal(second?.pot, 10);
+    assert.equal(first.actions?.length, 6);
+  });
+
+  it('两人仅下盲注便结束，记录实付和退款，不伪造公共牌阶段的操作', () => {
+    const e = new PokerEngine();
+    e.seats = [{ ...makePlayer(0, '甲'), chips: 3 }, { ...makePlayer(1, '乙'), chips: 8 }];
+    e.startHand();
+    assert.equal(e.lastResult?.communityCards.length, 5);
+    assert.deepEqual(e.lastResult?.actions?.map(a => [a.phase, a.action, a.paid, a.to, a.pot]), [
+      ['preflop', 'small_blind', 3, 3, 3],
+      ['preflop', 'big_blind', 8, 8, 11],
+      ['preflop', 'refund', 5, 3, 6],
+    ]);
+    assert.equal(e.lastResult?.pot, 6);
+  });
+
+  it('三人局中第二高注弃牌，其已投入额仍与最高注组成边池', (t) => {
+    t.mock.method(Math, 'random', () => 0.99);
+    const e = new PokerEngine();
+    e.allowPreflopRaise = true;
+    e.seats = [{ ...makePlayer(0, '短筹'), chips: 15 }, makePlayer(1, '小盲'), makePlayer(2, '大盲')];
+    e.startHand();
+    // 原始牌堆按顺序发牌，短筹为梅花 AK，主池由短筹赢得。
+    assert.ok(e.applyAction(0, 'all_in').ok);
+    assert.ok(e.applyAction(1, 'raise', 30).ok);
+    assert.ok(e.applyAction(2, 'raise', 70).ok);
+    assert.ok(e.applyAction(1, 'fold').ok);
+    const result = e.lastResult!;
+    assert.deepEqual(result.actions?.slice(-2).map(a => [a.action, a.seat, a.paid, a.to, a.pot]), [
+      ['fold', 1, 0, 30, 115],
+      ['refund', 2, 40, 30, 75],
+    ]);
+    assert.equal(result.pot, 75);
+    assert.deepEqual(result.winners.map(w => [w.potIndex, w.seat, w.amount]), [[0, 0, 45], [1, 2, 30]]);
+    assert.deepEqual(e.seats.map(p => p.chips), [45, 970, 1000]);
+  });
+
+  it('主池平分的两人共用同一池号，同一人可另赢边池。过牌保留真实轮次', (t) => {
+    t.mock.method(Math, 'random', () => 0.99);
+    const e = new PokerEngine();
+    e.allowPreflopRaise = true;
+    e.seats = [{ ...makePlayer(0, '甲'), chips: 15 }, makePlayer(1, '乙'), makePlayer(2, '丙')];
+    e.startHand();
+    // 公共牌 7♣ 6♣ 5♣ 3♣ A♦。
+    e.seats[0].holeCards = [{ rank: 'A', suit: 's' }, { rank: 'K', suit: 's' }];
+    e.seats[1].holeCards = [{ rank: 'A', suit: 'h' }, { rank: 'K', suit: 'd' }];
+    e.seats[2].holeCards = [{ rank: 'Q', suit: 's' }, { rank: 'J', suit: 's' }];
+    assert.ok(e.applyAction(0, 'all_in').ok);
+    assert.ok(e.applyAction(1, 'raise', 30).ok);
+    assert.ok(e.applyAction(2, 'call').ok);
+    for (const phase of ['flop', 'turn', 'river']) {
+      assert.equal(e.phase, phase);
+      assert.ok(e.applyAction(1, 'check', undefined, 'timeout').ok);
+      assert.ok(e.applyAction(2, 'check').ok);
+    }
+    const result = e.lastResult!;
+    assert.deepEqual(result.actions?.slice(2, 5).map(a => [a.action, a.paid, a.to]), [
+      ['all_in', 15, 15], ['raise', 25, 30], ['call', 20, 30],
+    ]);
+    assert.deepEqual(result.actions?.slice(5).map(a => [a.phase, a.action, a.source, a.pot]),
+      ['flop', 'turn', 'river'].flatMap(phase => [
+        [phase, 'check', 'timeout', 75], [phase, 'check', 'player', 75],
+      ]));
+    assert.deepEqual(result.winners.map(w => [w.potIndex, w.seat, w.amount]), [
+      [0, 0, 23], [0, 1, 22], [1, 1, 30],
+    ]);
+    assert.equal(result.pot, 75);
+  });
+
+  it('极端连续加注不无限积累日志，超限仍正常结算', () => {
+    const e = new PokerEngine();
+    e.allowPreflopRaise = true;
+    e.maxRaiseSize = 100000;
+    e.bigBlind = 2;
+    e.smallBlind = 1;
+    e.seats = [0, 1].map(i => ({ ...makePlayer(i, String(i)), chips: 10000 }));
+    e.startHand();
+    for (let i = 0; i < 520; i++) assert.ok(e.applyAction(e.currentSeat!, 'raise').ok);
+    assert.ok(e.applyAction(e.currentSeat!, 'fold').ok);
+    assert.equal(e.lastResult?.actions, undefined);
+    assert.equal(e.lastResult?.pot, 2080);
+    assert.equal(e.seats[0].chips + e.seats[1].chips, 20000);
+  });
+});
+
 describe('PokerEngine', () => {
   it('starts a hand and deals hole cards', () => {
     const e = new PokerEngine();

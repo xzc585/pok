@@ -80,6 +80,12 @@ export interface SidePotInfo {
 }
 
 export interface RoomSettings {
+  /** 0 自由局、10 固定盲注、20 每 5 手升盲。 */
+  roundHands?: number;
+  /** 本轮进度，0 表示尚未开始。 */
+  roundHand?: number;
+  baseBigBlind?: number;
+  nextBigBlind?: number;
   startingChips: number;
   smallBlind: number;
   bigBlind: number;
@@ -198,7 +204,23 @@ export interface RoomStatePayload {
   bigBlind?: number;
 }
 
+/** 仅用于已结算的手牌。每项为公开动作，不能包含私有牌或连接信息。 */
+export interface HandAction {
+  phase: 'preflop' | 'flop' | 'turn' | 'river';
+  seat: number;
+  name: string;
+  action: PlayerActionType | 'small_blind' | 'big_blind' | 'cap' | 'refund';
+  /** 这次实际投入，退款为退回的正数。 */
+  paid: number;
+  /** 操作后的本轮投入和整手底池。 */
+  to: number;
+  pot: number;
+  source: 'player' | 'timeout' | 'bot' | 'leave' | 'system';
+}
+
 export interface HandResultWinner {
+  /** 0 是主池，后续按边池顺序递增。同池平分时相同。 */
+  potIndex?: number;
   seat: number;
   name: string;
   amount: number;
@@ -208,12 +230,16 @@ export interface HandResultWinner {
 
 export interface HandResultPayload {
   roomCode: string;
+  handNumber?: number;
+  /** 旧房间和超长对局可以不提供动作。提供时一定是完整的一手。 */
+  actions?: HandAction[];
   winners: HandResultWinner[];
   communityCards: Card[];
   pot: number;
 }
 
 export interface CreateRoomOptions {
+  roundHands?: number;
   startingChips?: number;
   bigBlind?: number;
   maxRaise?: number;
@@ -284,6 +310,8 @@ export type ClientMessage =
 
 /** 大厅可见的在线房间摘要 */
 export interface RoomListItem {
+  roundHands?: number;
+  roundHand?: number;
   roomCode: string;
   hostName: string;
   phase: GamePhase;

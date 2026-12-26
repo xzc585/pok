@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../audio/sfx.dart';
+import '../chat/bot_names.dart';
 import '../models/game_models.dart';
 import '../net/ws_client.dart';
 import 'player_avatar.dart';
@@ -203,7 +204,7 @@ class _PlayerInteractionSheetState extends State<PlayerInteractionSheet> {
     final subtitle = [
       '${player.seat + 1} 号座',
       if (room.hostId == player.id) '房主',
-      if (player.isBot) '机器人',
+      if (player.isBot) kBotStyles[player.name]?.split(' · ').first ?? '机器人',
       status,
     ].join(' · ');
     return Row(children: [

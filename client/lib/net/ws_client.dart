@@ -323,6 +323,7 @@ class PokClient extends ChangeNotifier {
   void createRoom({
     required String name,
     bool allowPreflopRaise = false,
+    int roundHands = 0,
     int? startingChips,
     int? bigBlind,
     int? maxRaise,
@@ -331,6 +332,7 @@ class PokClient extends ChangeNotifier {
     send({
       'type': 'create_room',
       if (allowPreflopRaise) 'allowPreflopRaise': true,
+      if (roundHands == 10 || roundHands == 20) 'roundHands': roundHands,
       'name': name,
       'avatarId': avatarId,
       if (startingChips != null) 'startingChips': startingChips,

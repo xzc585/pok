@@ -97,7 +97,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     widget.client.addListener(_onUpdate);
     final room = widget.client.room;
     _history.observe(room, widget.client.lastHandResult,
-        online: widget.client.roomReady);
+        online: widget.client.roomReady, playerId: widget.client.playerId);
     Voice.instance.enabled = _wasSpeaking && _prefs.announceActions;
     Sfx.instance.enabled = _wasPlaying && _prefs.tableSounds;
     _showRank = _lastSessionEnded = room?.sessionEnded == true;
@@ -236,7 +236,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     if (!mounted || _leaving) return;
 
     _history.observe(widget.client.room, widget.client.lastHandResult,
-        online: widget.client.roomReady);
+        online: widget.client.roomReady, playerId: widget.client.playerId);
     if (widget.client.kickMessage != null) {
       final msg = widget.client.kickMessage!;
       widget.client.clearKick();
@@ -257,11 +257,17 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     if (widget.client.lastHandResult != null) {
       _preCheck = _checking = null;
       final r = widget.client.lastHandResult!;
-      Sfx.instance.win();
-      if (r.winners.isNotEmpty) {
-        Voice.instance.win(r.winners.first.name);
+      final table = widget.client.room;
+      if (table?.phase == 'hand_over' &&
+          r.roomCode == table!.roomCode &&
+          (r.handNumber == null || r.handNumber == table.handNumber) &&
+          _result == null) {
+        Sfx.instance.win();
+        if (r.winners.isNotEmpty) {
+          Voice.instance.win(r.winners.first.name);
+        }
+        _result = r;
       }
-      _result = r;
       widget.client.clearHandResult();
     }
 
@@ -439,6 +445,12 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     final maxR = room.settings.maxRaise;
     final sb = room.smallBlind;
     final bb = room.bigBlind;
+    final format = switch (room.settings.roundHands) {
+      10 => '10 手定局，固定盲注。每 10 手表决继续或开新局。继续保留筹码。',
+      20 =>
+        '20 手升盲，起始大盲 ${room.settings.baseBigBlind ?? bb}。每 5 手增加一个起始大盲，最高为加注上限和 5000 中较小的值。每 20 手表决，继续保留筹码并恢复初始盲注。',
+      _ => '自由局，固定盲注，不限手数。',
+    };
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -449,6 +461,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
         content: SingleChildScrollView(
           child: Text(
             '盲注 $sb/$bb · 每轮累计加注上限 $maxR\n\n'
+            '【赛制】$format\n\n'
             '【下注】\n'
             '${_preflopRule(room)}，翻牌后全员可加注。每轮全桌共用 $maxR 的加注额度。'
             '加注至表示你本轮投入的总数，再付表示这次扣除的筹码。\n\n'
@@ -580,7 +593,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     } else {
       text = switch (room.phase) {
         'hand_over' => '第 ${room.handNumber} 手结束',
-        'waiting' => _preflopRule(room),
+        'waiting' => '${room.settings.matchLabel} · ${_preflopRule(room)}',
         _ => _phaseLabel(room.phase),
       };
     }
@@ -598,7 +611,10 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
           const SizedBox(width: 8),
         ],
         Expanded(
-            child: Text(text,
+            child: Text(
+                room.settings.roundHands > 0 && room.phase != 'waiting'
+                    ? '$text · ${room.settings.matchLabel}'
+                    : text,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -910,7 +926,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     _closeTools();
     final invite =
         '来 POK 一起打牌！房间号 ${room.roomCode}，盲注 ${room.smallBlind}/${room.bigBlind}，'
-        '初始 ${room.settings.startingChips} 筹码，${_preflopRule(room)}，每轮加注上限 ${room.settings.maxRaise}。'
+        '${room.settings.matchLabel}，初始 ${room.settings.startingChips} 筹码，${_preflopRule(room)}，每轮加注上限 ${room.settings.maxRaise}。'
         '打开 App 或 http://$kDefaultServerHost/ 输入房号加入或观战。';
     try {
       await Clipboard.setData(ClipboardData(text: invite));
@@ -1327,6 +1343,10 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             style: TextStyle(color: const Color(0xFFE8D5A3)),
           ),
           if (betweenHands) ...[
+            if (room.settings.blindChange.isNotEmpty)
+              Text(room.settings.blindChange,
+                  style:
+                      const TextStyle(color: Color(0xFF93E8BD), fontSize: 13)),
             if (_autoReady && _canReady(room) && _sentReady != room.handNumber)
               TextButton(
                   onPressed: () => setState(() {
@@ -1339,9 +1359,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             Text(
               _result == null || _result!.winners.isEmpty
                   ? '全员准备后自动开下一手'
-                  : _result!.winners
-                      .map((w) => '${w.name} +${w.amount} · ${w.handRank}')
-                      .join('   '),
+                  : _result!.payoutSummary,
               maxLines: 2,
               textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
@@ -1774,12 +1792,15 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     final options = available.isEmpty ? <String>['神秘人'] : available;
     final picked = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF122A1E),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) => SafeArea(
-        child: Column(
+        child: SingleChildScrollView(
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
@@ -1787,7 +1808,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text('选择机器人名字',
+                    child: Text('选择对手',
                         style: TextStyle(
                           color: const Color(0xFFC9A227),
                           fontWeight: FontWeight.w700,
@@ -1803,7 +1824,12 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             ),
             for (final n in options)
               ListTile(
-                title: Text(n, style: TextStyle(color: Colors.white)),
+                title: Text(n, style: const TextStyle(color: Colors.white)),
+                subtitle: Text(kBotStyles[n] ?? '均衡型',
+                    style: const TextStyle(
+                        color: Color(0xFFB8DCC9), fontSize: 13)),
+                trailing: const Icon(Icons.add_circle_outline,
+                    color: Color(0xFF92DEB6)),
                 onTap: () => Navigator.pop(ctx, n),
               ),
             ListTile(
@@ -1813,10 +1839,14 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 8),
           ],
-        ),
+        )),
       ),
     );
-    if (picked == null) return;
+    if (picked == null ||
+        !mounted ||
+        !widget.client.roomReady ||
+        widget.client.room?.roomCode != room.roomCode ||
+        widget.client.room?.isWaiting != true) return;
     widget.client.addBot(picked.isEmpty ? null : picked);
   }
 }

@@ -1,5 +1,18 @@
 (() => {
   const FALLBACK_HOST = '121.4.17.252:18080';
+  const botStyles = {
+    '资本家': '稳中求进 · 强牌更常加注',
+    '土豪': '激进型 · 大额施压',
+    '庄家': '均衡型 · 攻守兼备',
+    '投资人': '谨慎型 · 精挑起手牌',
+    '大亨': '善诈唬 · 弱牌也会抢池',
+  };
+  function matchLabel(settings) {
+    if (!settings.roundHands) return '自由局';
+    const title = settings.roundHands === 20 ? '升盲' : '定局';
+    return settings.roundHand ? `${title} ${settings.roundHand}/${settings.roundHands} 手`
+      : `${settings.roundHands} 手${title}`;
+  }
   const AVATAR_ICONS = ['🐾','🎮','🌼','🌙','🔥','⚓','♫','⛰','⛵','☕','⚡','♥'];
   const AVATAR_COLORS = [
     '#2E7D32', '#1565C0', '#6A1B9A', '#C62828',
@@ -877,7 +890,7 @@
       <div class="room-item" data-code="${r.roomCode}" title="点按进入">
         <div class="code">${r.roomCode}</div>
         <div class="room-details">${escapeHtml(r.hostName || '')} · ${r.playerCount}/${r.maxSeats} · ${phaseLabel(r.phase)}
-          <small>翻前${r.allowPreflopRaise ? '全员可加' : '仅大盲可加'} · 盲注 ${r.smallBlind}/${r.bigBlind} · 上限 ${r.maxRaise}</small>
+          <small>${matchLabel(r)} · 翻前${r.allowPreflopRaise ? '全员可加' : '仅大盲可加'} · 盲注 ${r.smallBlind}/${r.bigBlind} · 上限 ${r.maxRaise}</small>
         </div>
         <div class="room-act">${roomActionLabel(r)}</div>
       </div>
@@ -971,6 +984,11 @@
     $('tbRoom').textContent = `房号 ${room.roomCode}`;
     $('tbMeta').textContent = `第 ${room.handNumber || 0} 手 · ${room.phaseLabel}`;
     $('pot').textContent = `${room.phaseLabel} · 底池 ${room.pot}`;
+    if (room.settings.roundHands && !room.isWaiting) {
+      const progress = document.createElement('small');
+      progress.textContent = matchLabel(room.settings) + ' · ' + room.settings.smallBlind + '/' + room.settings.bigBlind;
+      $('pot').appendChild(progress);
+    }
     updateStrength(room);
     const board = $('board');
     const markup = room.communityCards.length
@@ -1011,7 +1029,9 @@
         const playing = room.seats.filter(s => s.chips > 0);
         const progress = room.awaitingReady
           ? `已准备 ${playing.filter(s => room.readySeats.includes(s.seat)).length}/${playing.length} · ` : '';
-        $('hostInfo').textContent = `${progress}翻前${room.settings.allowPreflopRaise ? '全员可加' : '仅大盲可加'} · 盲注 ${room.settings.smallBlind}/${room.settings.bigBlind} · 每轮共用上限 ${room.settings.maxRaise}`;
+        const next = room.settings.nextBigBlind;
+        const change = next && next !== room.settings.bigBlind ? ` · 下手盲注 ${Math.floor(next/2)}/${next}` : '';
+        $('hostInfo').textContent = `${progress}${matchLabel(room.settings)} · 翻前${room.settings.allowPreflopRaise ? '全员可加' : '仅大盲可加'} · 盲注 ${room.settings.smallBlind}/${room.settings.bigBlind} · 每轮共用上限 ${room.settings.maxRaise}${change}`;
         $('btnAddBot').classList.toggle('hidden', !room.isHost);
         $('btnStart').classList.toggle('hidden', !room.isHost || !!room.awaitingReady);
         $('btnReady').classList.toggle('hidden', !room.awaitingReady);
@@ -1039,6 +1059,7 @@
 
   function openRank() {
     if (!state.room) return;
+    stopPayout();
     hide($('historyPanel'));
     hideChatPop();
     hidePropPop();
@@ -1061,6 +1082,7 @@
   };
 
   function clearRecords() {
+    stopPayout();
     stopAutoReady();
     records.code = '';
     records.session = 1;
@@ -1086,6 +1108,8 @@
 
   function updateRecords(room) {
     if (!room) return;
+    if (!state.roomReady || room.phase !== 'hand_over' || room.sessionEnded ||
+        room.handNumber !== records.hand) stopPayout();
     if (records.code !== room.roomCode) {
       clearRecords();
       records.code = room.roomCode;
@@ -1161,6 +1185,7 @@
 
   function submitReady() {
     if (!syncReadyButtons() || !send({ type: 'ready' })) return;
+    stopPayout();
     records.sending = true;
     cancelReadyTimer();
     syncReadyButtons();
@@ -1169,6 +1194,15 @@
   }
 
   function bindRecords() {
+    $('handList').onclick = controlReplay;
+    $('btnCloseResult').addEventListener('click', stopPayout);
+    $('resultBody').onclick = e => {
+      if (!e.target.closest('[data-review]')) return;
+      openHistory();
+      $('handList').querySelector('[data-review="0"]')?.click();
+    };
+    window.addEventListener('resize', stopPayout);
+    window.addEventListener('pagehide', stopPayout);
     $('strengthToggle').checked = localStorage.getItem('pok_strength') !== 'off';
     $('strengthToggle').onchange = () => {
       localStorage.setItem('pok_strength', $('strengthToggle').checked ? 'on' : 'off');
@@ -1176,7 +1210,12 @@
     };
     $('autoReady').onchange = scheduleAutoReady;
     $('btnStopReady').onclick = $('cancelAuto').onclick = stopAutoReady;
-    document.addEventListener('visibilitychange', () => { if (document.hidden) stopAutoReady(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        stopAutoReady();
+        stopPayout();
+      }
+    });
     $('btnNext').onclick = $('btnReady').onclick = submitReady;
     for (const id of ['showAll', 'showHumans']) {
       $(id).onclick = () => {
@@ -1274,7 +1313,9 @@
     $('rankMeta').textContent = `房号 ${room.roomCode} · 第 ${room.handNumber || 0} 手${records.humans ? ' · 保留总榜名次' : ''}`;
     $('rankMine').textContent = mine
       ? `我${mine.tied ? '并列' : ''}第 ${mine.rank} 名 · 净分 ${mine.score} · 筹码 ${mine.r.chips}` : '';
-    $('rankSummary').textContent = voting ? `${room.sessionEndedBy || '有玩家'} 筹码归零，进入局末表决`
+    const reason = room.sessionEndedBy == null && room.settings.roundHands > 0
+      ? `第 ${room.handNumber} 手结束` : `${room.sessionEndedBy || '有玩家'} 筹码归零`;
+    $('rankSummary').textContent = voting ? `${reason}，进入局末表决`
       : room.isWaiting ? '' : '本手尚未结算，底池筹码暂未计入净分';
     $('rankResult').classList.toggle('hidden', !voting);
     $('rankList').innerHTML = list.map(({ r, rank, tied, score }) => {
@@ -1323,44 +1364,255 @@
     if (canRebuy) $('btnVoteRebuy').textContent = `补筹 +${info.amount}`;
   }
 
-  function handDetails(entry) {
-    const mine = entry.winners.filter(w => w.mine).reduce((sum, w) => sum + w.amount, 0);
-    const outcome = entry.spectator ? '观战' : entry.folded ? '已弃牌' : mine > 0 ? `我分得 ${mine}` : '未分得底池';
+  const streets = ['preflop', 'flop', 'turn', 'river'];
+  const streetNames = ['翻前', '翻牌', '转牌', '河牌', '结算'];
+  const faceUp = [0, 3, 4, 5, 5];
+  const replayMoves = new Set(['small_blind', 'big_blind', 'check', 'fold', 'call', 'raise', 'all_in', 'cap', 'refund']);
+  const replaySources = new Set(['player', 'timeout', 'bot', 'leave', 'system']);
+  const validCount = n => Number.isSafeInteger(n) && n >= 0;
+
+  function replayActions(actions) {
+    if (!Array.isArray(actions) || actions.length > 512) return [];
+    const list = [];
+    // A partial or reordered history is misleading. A legacy result still has its summary.
+    for (const item of actions) {
+      const street = streets.indexOf(item?.phase);
+      if (street < 0 || street < list[list.length - 1]?.street || !replayMoves.has(item.action) ||
+          !replaySources.has(item.source) || typeof item.name !== 'string' ||
+          !validCount(item.seat) || item.seat >= 6 || ![item.paid, item.to, item.pot].every(validCount)) return [];
+      const {seat, name, action, paid, to, pot, source} = item;
+      list.push({ street, seat, name, action, paid, to, pot, source });
+    }
+    return list;
+  }
+
+  // Statistics reflect only the local window. Gaps, spectators and a new game break a streak.
+  function personalTotals(entries) {
+    let played = 0, won = 0, best = 0, streak = 0, longest = 0, newer;
+    for (const entry of entries) {
+      if (entry.spectator || entry.hole.length !== 2) {
+        streak = 0;
+        continue;
+      }
+      if (newer?.session !== entry.session || newer.hand !== entry.hand + 1) streak = 0;
+      newer = entry;
+      played++;
+      if (entry.received > 0) {
+        won++;
+        longest = Math.max(longest, ++streak);
+        best = Math.max(best, entry.received);
+      } else streak = 0;
+    }
+    return { played, won, best, longest };
+  }
+
+  function personalSummary(entries) {
+    const {played, won, best, longest} = personalTotals(entries);
+    if (!played) return '';
+    return `<section class="personal-summary">
+      <div><span>我参与</span><b>${played} 手</b></div>
+      <div><span>胜率</span><b>${Math.round(won * 100 / played)}%</b></div>
+      <div><span>单手最高</span><b>${best}</b></div>
+      <div><span>最长连胜</span><b>${longest} 手</b></div>
+      <p>最近 ${entries.length} 手中，我有 ${won} 手分得底池（含平分）。单手最高为分得总额。</p>
+    </section>`;
+  }
+
+  function handCards(entry, count = 5) {
     const cards = list => list.map(c => cardHtml(c)).join('');
+    return `<div class="hand-cards">${count ? cards(entry.board.slice(0, count)) : '<em>尚未翻牌</em>'}
+      ${entry.hole.length ? `<span>我的牌</span>${cards(entry.hole)}` : ''}
+    </div>`;
+  }
+
+  function payouts(entry) {
+    return entry.winners.map(w => {
+      const pool = w.potIndex == null ? '' : w.potIndex === 0 ? '主池' : '边池 ' + w.potIndex;
+      return `<div class="winner"><span>${pool ? '<small>' + pool + '</small>' : ''}${escapeHtml(w.name)} 分得 ${w.amount}</span>
+        <span class="muted">${escapeHtml(w.handRank)}</span></div>`;
+    }).join('');
+  }
+
+  function handDetails(entry, index) {
+    const outcome = entry.spectator ? '观战' : !entry.hole.length ? '未参与'
+      : entry.folded ? '已弃牌' : entry.received > 0 ? `我分得 ${entry.received}` : '未分得底池';
     return `<div class="hand-line"><b>第 ${entry.hand} 手 · 底池 ${entry.pot}</b><span>${outcome}</span></div>
-      <div class="hand-cards">${cards(entry.board)}
-        ${entry.hole.length ? `<span>我的牌</span>${cards(entry.hole)}` : ''}
-      </div>
-      ${entry.winners.map(w =>
-        `<div class="winner"><span>${escapeHtml(w.name)} 分得 ${w.amount}</span><span class="muted">${escapeHtml(w.handRank)}</span></div>`
-      ).join('')}`;
+      ${handCards(entry)}${payouts(entry)}
+      ${entry.actions.length ? `<button class="open-review" data-review="${index}">逐步复盘 · ${entry.actions.length} 个动作 <span aria-hidden="true">›</span></button>` : ''}`;
+  }
+
+  function moveLabel(move) {
+    const {action, paid, to, source} = move;
+    const label = {
+      small_blind: '小盲 ' + paid, big_blind: '大盲 ' + paid,
+      check: '过牌', fold: '弃牌', call: '跟注 ' + paid,
+      raise: '加注至 ' + to, cap: '封顶至 ' + to, all_in: '全下至 ' + to,
+      refund: '退回 ' + paid,
+    }[action];
+    const prefix = source === 'timeout' ? '超时' : source === 'leave' ? '离席' : '';
+    return prefix + label;
+  }
+
+  function replayFrames(entry) {
+    const frames = entry.actions.map(move => ({street: move.street, pot: move.pot, move}));
+    if (!frames.length) return [];
+    // After an early finish the dealer may complete the board without further betting.
+    const last = frames[frames.length - 1];
+    for (let street = last.street + 1; street < streets.length; street++) {
+      if (entry.board.length >= faceUp[street]) frames.push({street, pot: last.pot});
+    }
+    frames.push({ street: 4, pot: entry.pot });
+    return frames;
+  }
+
+  function reviewAt(review, step) {
+    const entry = records.entries[Number(review.dataset.entry)];
+    if (!entry) return;
+    const frames = replayFrames(entry);
+    const frame = frames[step];
+    if (!frame) return;
+    review.dataset.step = step;
+    const {move, street, pot} = frame;
+    for (const button of review.querySelectorAll('[data-jump]')) {
+      button.setAttribute('aria-pressed', String(frames[button.dataset.jump]?.street === street));
+    }
+    review.querySelector('[data-delta="-1"]').disabled = !step;
+    review.querySelector('[data-delta="1"]').disabled = step === frames.length - 1;
+    review.querySelector('.review-index').textContent = `${step + 1} / ${frames.length}`;
+    const live = review.querySelector('.review-current');
+    const auto = entry.winners.some(w => w.handRank === '对手弃牌')
+      ? '弃牌后补发，胜负已定' : '自动发牌，无需行动';
+    let description;
+    if (move) {
+      const tag = move.source === 'bot' ? ' · AI' : move.seat === entry.mySeat ? ' · 我' : '';
+      const cost = ['raise','all_in','cap'].includes(move.action) ? '（再付 ' + move.paid + '）' : '';
+      description = `<div class="review-event"><b>${escapeHtml(move.name)}${tag}</b><span>${moveLabel(move)}${cost}</span></div>`;
+    } else if (street === 4) description = payouts(entry);
+    else description = `<div class="review-event">${auto}</div>`;
+    live.innerHTML = `<div class="hand-line"><b>${streetNames[street]}</b><span>底池 ${pot}</span></div>
+      ${handCards(entry, faceUp[street])}${description}`;
+    const log = review.querySelector('.review-log');
+    const history = frames.slice(0, step).reverse().filter(f => f.move);
+    log.innerHTML = history.map(f =>
+      `<li><span>${streetNames[f.street]}</span><b>${escapeHtml(f.move.name)}</b><span>${moveLabel(f.move)}</span></li>`).join('') ||
+      '<li class="review-help">点上方轮次跳转，或点「下一步」逐个查看出牌记录。</li>';
+    log.scrollTop = 0;
+  }
+
+  function controlReplay(event) {
+    const button = event.target.closest('button');
+    if (!button || button.disabled) return;
+    const list = $('handList');
+    const panel = $('historyPanel');
+    if (button.hasAttribute('data-review')) {
+      const index = Number(button.dataset.review);
+      const entry = records.entries[index];
+      if (!entry?.actions.length) return;
+      const frames = replayFrames(entry);
+      const review = document.createElement('section');
+      review.className = 'review';
+      review.dataset.entry = index;
+      review.dataset.scroll = list.scrollTop;
+      const tabs = streetNames.map((label, street) => {
+        const first = frames.findIndex(f => f.street === street);
+        return first < 0 ? '' : `<button data-jump="${first}">${label}</button>`;
+      });
+      review.innerHTML = `<div class="review-title">
+          <button data-close-review>‹ 返回列表</button><b>第 ${entry.hand} 手</b>
+        </div>
+        <div class="review-tabs">${tabs.join('')}</div>
+        <div class="review-current" aria-live="polite"></div>
+        <div class="review-controls">
+          <button data-delta="-1">上一步</button><span class="review-index"></span><button data-delta="1">下一步</button>
+        </div>
+        <ol class="review-log" aria-label="之前的动作"></ol>`;
+      list.prepend(review);
+      panel.classList.add('reviewing');
+      list.scrollTop = 0;
+      reviewAt(review, 0);
+      review.querySelector('[data-close-review]').focus({preventScroll: true});
+      return;
+    }
+    const review = button.closest('.review');
+    if (!review) return;
+    if (button.hasAttribute('data-close-review')) {
+      panel.classList.remove('reviewing');
+      review.remove();
+      list.scrollTop = Number(review.dataset.scroll);
+      list.querySelector(`[data-review="${review.dataset.entry}"]`)?.focus({preventScroll: true});
+    } else {
+      const step = button.hasAttribute('data-jump') ? Number(button.dataset.jump)
+        : Number(review.dataset.step) + Number(button.dataset.delta);
+      reviewAt(review, step);
+    }
   }
 
   function openHistory() {
     const room = state.room;
     if (!room) return;
+    stopPayout();
     closeRank();
     hideChatPop();
     hidePropPop();
     hide($('modalResult'));
+    $('historyPanel').classList.remove('reviewing');
     const settings = room.settings;
     const rule = settings.allowPreflopRaise ? '翻前各位置可加注' : '翻前仅大盲可加注';
-    $('historyRules').textContent = `${rule} · 盲注 ${settings.smallBlind}/${settings.bigBlind} · 每轮全桌累计加注上限 ${settings.maxRaise}`;
-    $('handList').innerHTML = records.entries.map((entry, i) => {
+    $('historyRules').textContent = `${rule} · 盲注 ${settings.smallBlind}/${settings.bigBlind} · 每轮全桌累计加注上限 ${settings.maxRaise} · ${matchLabel(settings)}`;
+    $('handList').innerHTML = personalSummary(records.entries) + (records.entries.map((entry, i) => {
       const heading = records.session > 1 && records.entries[i - 1]?.session !== entry.session
         ? `<p class="hand-session">第 ${entry.session} 局</p>` : '';
-      return `${heading}<article>${handDetails(entry)}</article>`;
-    }).join('') || '<p class="hand-empty">暂无记录，本手结算后可在这里回顾。</p>';
+      return `${heading}<article>${handDetails(entry, i)}</article>`;
+    }).join('') || '<p class="hand-empty">暂无记录，本手结算后可在这里回顾。</p>');
     show($('historyPanel'));
     $('handList').scrollTop = 0;
     $('closeHistory').focus({ preventScroll: true });
   }
 
+  function stopPayout() {
+    $('payoutFlight')?.remove();
+  }
+
+  function animatePayout(entry) {
+    stopPayout();
+    if (document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        !Element.prototype.animate) return;
+    const start = $('pot').getBoundingClientRect();
+    if (!start.width) return;
+    const x = start.left + start.width / 2, y = start.top + start.height / 2;
+    const seats = new Set(entry.winners.filter(w => w.amount > 0).map(w => w.seat));
+    const layer = document.createElement('div');
+    layer.id = 'payoutFlight';
+    layer.setAttribute('aria-hidden', 'true');
+    const flights = [];
+    for (const seat of seats) {
+      const end = $('seats').querySelector(`[data-seat="${seat}"] .av`)?.getBoundingClientRect();
+      if (!end?.width) continue;
+      const dx = end.left + end.width / 2 - x, dy = end.top + end.height / 2 - y;
+      for (let i = 0; i < 3; i++) {
+        const chip = document.createElement('i');
+        chip.style.left = x + 'px';
+        chip.style.top = y + 'px';
+        layer.append(chip);
+        flights.push(chip.animate([
+          {transform: 'scale(.5)', opacity: .1},
+          {transform: `translate(${dx * .45}px, ${dy * .45 - 26 - i * 5}px) rotate(160deg)`, opacity: 1, offset: .45},
+          {transform: `translate(${dx}px, ${dy}px) rotate(330deg) scale(.72)`, opacity: 1, offset: .9},
+          {transform: `translate(${dx}px, ${dy}px) scale(.25)`, opacity: 0}
+        ], {duration: 480, delay: i * 70, fill: 'both', easing: 'ease-in-out'}).finished);
+      }
+    }
+    if (!flights.length) return;
+    $('modalResult').prepend(layer);
+    Promise.allSettled(flights).then(() => layer.remove());
+  }
+
   function showResult(result) {
     const room = state.room;
-    // hand_result 不含手号，只接受当前桌刚结算的同一牌面，不保存其他人的底牌。
-    if (!result || !state.roomReady || !room || room.phase !== 'hand_over' || !room.handNumber
-        || result.roomCode !== room.roomCode || !sameBoard(result.communityCards, room.communityCards)) return;
+    // Match both new and legacy results to the snapshot just received.
+    if (!result || !state.roomReady || !room || room.phase !== 'hand_over' || !room.handNumber ||
+        (result.handNumber != null && result.handNumber !== room.handNumber) ||
+        result.roomCode !== room.roomCode || !sameBoard(result.communityCards, room.communityCards)) return;
     const previous = records.entries[0];
     if (previous?.session === records.session && previous.hand === room.handNumber) return;
     const me = recordSeat(room);
@@ -1369,16 +1621,25 @@
       hand: room.handNumber, session: records.session, pot: result.pot,
       board: room.communityCards.map(card),
       hole: me?.holeCards?.length === 2 ? me.holeCards.map(card) : [],
-      spectator: !me, folded: !!me?.folded,
-      winners: (result.winners || []).map(w => ({
-        name: w.name, amount: w.amount, handRank: w.handRank || '',
+      mySeat: me?.seat, spectator: !me, folded: !!me?.folded,
+      actions: replayActions(result.actions),
+      winners: (result.winners || []).filter(w => validCount(w.seat) && validCount(w.amount)).map(w => ({
+        seat: w.seat, name: String(w.name), amount: w.amount, handRank: String(w.handRank || ''),
+        potIndex: validCount(w.potIndex) ? w.potIndex : null,
         mine: !!me && me.seat === w.seat && me.name === w.name,
       })),
     };
+    entry.received = entry.winners.filter(w => w.mine).reduce((sum, w) => sum + w.amount, 0);
     records.entries.unshift(entry);
     if (records.entries.length > 20) records.entries.pop();
-    $('rankResult').textContent = `底池 ${entry.pot} · ` + entry.winners.map(w =>
-      `${w.name} 分得 ${w.amount} ${w.handRank}`
+    const totals = new Map();
+    for (const w of entry.winners) {
+      if (!w.amount) continue;
+      const key = `${w.seat}:${w.name}`;
+      totals.set(key, {...w, amount: w.amount + (totals.get(key)?.amount || 0)});
+    }
+    $('rankResult').textContent = `底池 ${entry.pot} · ` + [...totals.values()].map(w =>
+      `${w.name} 分得 ${w.amount} ${w.handRank}`.trim()
     ).join(' · ');
     hide($('historyPanel'));
     if (room.sessionEnded) return;
@@ -1386,9 +1647,10 @@
     closeRank();
     closeRebuyModal();
     hideChatPop();
-    $('resultBody').innerHTML = handDetails(entry);
+    $('resultBody').innerHTML = handDetails(entry, 0);
     syncReadyButtons();
     show($('modalResult'));
+    animatePayout(entry);
   }
 
   function queueProp(ev) {
@@ -1579,7 +1841,8 @@
     const anchor = $('seats').querySelector(`[data-seat="${target.seat}"] .av`);
     if (!anchor) return hidePropPop();
     const player = room.seats.find(s => s.id === target.id);
-    $('propDetails').textContent = `座位 ${target.seat + 1} · 筹码 ${player.chips} · 本轮投入 ${player.bet}`;
+    $('propDetails').textContent = `座位 ${target.seat + 1} · 筹码 ${player.chips} · 本轮投入 ${player.bet}` +
+      (player.isBot && botStyles[player.name] ? '\n' + botStyles[player.name] : '');
     const rect = anchor.getBoundingClientRect();
     const pop = $('propPop');
     const { width, height } = pop.getBoundingClientRect();
@@ -1601,7 +1864,7 @@
     const box = $('botNameList');
     const available = pool.filter((n) => !used.has(n));
     const rows = (available.length ? available : ['神秘人']).map((n) =>
-      `<button type="button" data-name="${n}">${n}</button>`
+      `<button type="button" data-name="${n}">${n}<small>${botStyles[n] || '均衡型'}</small></button>`
     ).join('');
     box.innerHTML = `${rows}<button type="button" data-name="">随机一个</button>`;
     show($('botPickModal'));
@@ -1647,6 +1910,14 @@
     ).join('');
 
     let allowPreflopRaise = false;
+    let roundHands = 0;
+    $('matchSelect').onclick = e => {
+      const selected = e.target.closest('button[data-hands]');
+      if (!selected) return;
+      roundHands = Number(selected.dataset.hands);
+      for (const btn of $('matchSelect').children) btn.setAttribute('aria-pressed', String(btn === selected));
+      previewSettings();
+    };
     function previewSettings() {
       const chips = Number($('chips').value);
       const bb = Number($('bb').value);
@@ -1659,6 +1930,10 @@
         : !Number.isInteger(cap) || cap < bb || cap > 100000 ? `每轮上限应为 ${bb} 到 100000 的整数` : '';
       $('tablePreview').textContent = error || `筹码 ${chips} · 盲注 ${Math.floor(bb / 2)}/${bb} · 每轮共用上限 ${cap}`;
       $('tablePreview').classList.toggle('invalid', !!error);
+      const levels = [1,2,3,4].map(k => Math.min(5000, cap, bb*k));
+      $('matchHint').textContent = !roundHands || error ? '' : roundHands === 10
+        ? '固定盲注，每 10 手结算表决。继续保留筹码。'
+        : `每 5 手一档，大盲 ${levels.join(' → ')}。20 手后表决，继续保留筹码并恢复初始盲注。`;
       return !error;
     }
     $('chipPresets').onclick = e => {
@@ -1694,6 +1969,7 @@
         bigBlind: Number($('bb').value),
         maxRaise: Number($('maxRaise').value),
         ...(allowPreflopRaise ? { allowPreflopRaise: true } : {}),
+        ...(roundHands ? { roundHands } : {}),
       };
       enter(() => send(options));
     };

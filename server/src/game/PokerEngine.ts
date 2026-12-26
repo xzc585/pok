@@ -1,6 +1,7 @@
 import type {
   Card,
   GamePhase,
+  HandAction,
   HandResultPayload,
   LegalActions,
   PlayerActionType,
@@ -19,6 +20,9 @@ export const STARTING_CHIPS = DEFAULT_STARTING_CHIPS;
 export const SMALL_BLIND = Math.floor(DEFAULT_BIG_BLIND / 2);
 export const BIG_BLIND = DEFAULT_BIG_BLIND;
 export { MAX_SEATS };
+
+// 超高上限、低盲注的自定义桌可能连续加注数万次。限制单桌内存和结算包大小。
+const MAX_REPLAY_ACTIONS = 512;
 
 export interface SeatPlayer {
   seat: number;
@@ -74,6 +78,7 @@ export class PokerEngine {
   private bbSeat: number | null = null;
   /** 本街已消耗的加注额度（相对本街起始注额的累计加码） */
   private streetRaiseUsed = 0;
+  private handActions?: HandAction[];
 
   get pot(): number {
     return this.seats.reduce((s, p) => s + p.totalBet, 0) + this.committedSide;
@@ -98,6 +103,8 @@ export class PokerEngine {
   }
 
   startHand(): void {
+    this.lastResult = null;
+    this.handActions = [];
     const withChips = this.seats.filter((p) => p.chips > 0);
     if (withChips.length < 2) {
       this.phase = 'waiting';
@@ -138,13 +145,13 @@ export class PokerEngine {
       p.folded = false;
     }
 
+    this.phase = 'preflop';
     this.postBlind(sbSeat, this.smallBlind, true);
     this.postBlind(bbSeat, this.bigBlind, false);
 
     this.bbSeat = bbSeat;
     this.minRaiseTo = this.bigBlind * 2;
     this.streetRaiseUsed = 0;
-    this.phase = 'preflop';
     this.currentSeat = this.nextActor(bbSeat);
     this.lastAggressorSeat = bbSeat;
 
@@ -191,8 +198,26 @@ export class PokerEngine {
     p.totalBet += pay;
     p.lastAction = 'blind';
     if (p.chips === 0) p.allIn = true;
-    // mark for bookkeeping
-    void isSb;
+    this.recordAction(p, isSb ? 'small_blind' : 'big_blind', pay, 'system');
+  }
+
+  private recordAction(
+    p: SeatPlayer,
+    action: HandAction['action'],
+    paid: number,
+    source: HandAction['source'],
+  ): void {
+    if (!this.handActions) return;
+    if (this.handActions.length >= MAX_REPLAY_ACTIONS) {
+      // 结算与发牌继续，不把部分记录当作完整复盘。
+      this.handActions = undefined;
+      return;
+    }
+    const phase = this.phase;
+    if (phase === 'waiting' || phase === 'hand_over' || phase === 'showdown') return;
+    this.handActions.push({
+      phase, seat: p.seat, name: p.name, action, paid, to: p.bet, pot: this.pot, source,
+    });
   }
 
   private seatAt(seat: number): SeatPlayer | undefined {
@@ -282,15 +307,27 @@ export class PokerEngine {
     };
   }
 
+  /** 主动离席可在他人的回合弃牌，但不能替其推进到下一位。 */
+  foldOnLeave(seat: number): void {
+    const player = this.seatAt(seat);
+    if (!player || player.folded || player.allIn || this.currentSeat === null) return;
+    player.folded = true;
+    player.lastAction = 'fold';
+    this.recordAction(player, 'fold', 0, 'leave');
+    this.advanceAfterAction(seat);
+  }
+
   applyAction(
     seat: number,
     action: PlayerActionType,
-    amount?: number
+    amount?: number,
+    source?: 'player' | 'timeout' | 'bot' | 'leave',
   ): { ok: true } | { ok: false; error: string } {
     const legal = this.getLegalActions(seat);
     if (!legal) return { ok: false, error: '现在不是你的行动' };
     const p = this.seatAt(seat)!;
     const level = this.currentBetLevel();
+    const before = p.bet;
 
     switch (action) {
       case 'fold': {
@@ -387,21 +424,27 @@ export class PokerEngine {
         return { ok: false, error: '未知动作' };
     }
 
+    // 先记最后一次有效动作，再推进牌局。换轮会清零下注，结算会清零底池。
+    const actual = p.allIn ? 'all_in'
+      : action === 'all_in' || (action === 'raise' && !this.remainingRaiseBudget()) ? 'cap'
+      : action;
+    this.recordAction(p, actual, p.bet - before, source ?? (p.isBot ? 'bot' : 'player'));
     this.actedThisRound.add(seat);
-    return this.advanceAfterAction();
+    return this.advanceAfterAction(seat);
   }
 
-  private advanceAfterAction(): { ok: true } | { ok: false; error: string } {
+  private advanceAfterAction(actingSeat: number): { ok: true } | { ok: false; error: string } {
     const inHand = this.seats.filter((p) => !p.folded);
     if (inHand.length === 1) {
+      this.returnUncalledBets();
       this.awardFoldWin(inHand[0]);
       return { ok: true };
     }
 
     if (this.bettingRoundComplete()) {
       this.endBettingRound();
-    } else {
-      const next = this.nextActor(this.currentSeat!);
+    } else if (this.currentSeat === actingSeat) {
+      const next = this.nextActor(actingSeat);
       this.currentSeat = next;
       if (next === null) {
         this.endBettingRound();
@@ -475,21 +518,17 @@ export class PokerEngine {
     this.lastAggressorSeat = null;
   }
 
-  /** 本街最高注无人跟满的部分退回该玩家 */
+  /** 弃牌者的筹码仍在底池中，已经跟上的部分也计入次高注。 */
   private returnUncalledBets(): void {
-    const contenders = this.seats.filter((p) => !p.folded && p.bet > 0);
-    if (contenders.length < 2) return;
-    const sorted = [...contenders].sort((a, b) => b.bet - a.bet);
-    const top = sorted[0];
-    const secondBet = sorted[1].bet;
-    if (top.bet <= secondBet) return;
-    const atTop = contenders.filter((p) => p.bet === top.bet);
-    if (atTop.length !== 1) return;
+    const [top, second] = [...this.seats].sort((a, b) => b.bet - a.bet);
+    const secondBet = second?.bet ?? 0;
+    if (!top || top.folded || top.bet <= secondBet) return;
     const refund = top.bet - secondBet;
     top.chips += refund;
     top.bet -= refund;
     top.totalBet -= refund;
     if (top.chips > 0) top.allIn = false;
+    this.recordAction(top, 'refund', refund, 'system');
   }
 
   private dealCommunity(n: number): void {
@@ -515,8 +554,11 @@ export class PokerEngine {
     this.currentSeat = null;
     this.lastResult = {
       roomCode: '',
+      handNumber: this.handNumber,
+      actions: this.handActions,
       winners: [
         {
+          potIndex: 0,
           seat: winner.seat,
           name: winner.name,
           amount: pot,
@@ -537,7 +579,7 @@ export class PokerEngine {
     const pots = this.computeSidePots();
     const winners: HandResultPayload['winners'] = [];
 
-    for (const pot of pots) {
+    for (const [potIndex, pot] of pots.entries()) {
       const eligible = pot.eligibleSeats
         .map((s) => this.seatAt(s)!)
         .filter((p) => p && !p.folded);
@@ -566,6 +608,7 @@ export class PokerEngine {
         p.chips += amt;
         const ev = evaluateBestHand([...p.holeCards, ...this.communityCards]);
         winners.push({
+          potIndex,
           seat: p.seat,
           name: p.name,
           amount: amt,
@@ -583,6 +626,8 @@ export class PokerEngine {
     const totalPot = pots.reduce((s, p) => s + p.amount, 0);
     this.lastResult = {
       roomCode: '',
+      handNumber: this.handNumber,
+      actions: this.handActions,
       winners,
       communityCards: [...this.communityCards],
       pot: totalPot,

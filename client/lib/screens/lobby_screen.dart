@@ -29,6 +29,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   final _bbCtrl = TextEditingController(text: '10');
   final _maxRaiseCtrl = TextEditingController(text: '200');
   bool _allowPreflopRaise = false;
+  int _roundHands = 0;
   bool _busy = false;
   bool _showAdvanced = false;
   bool _prefsReady = false;
@@ -389,7 +390,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                     const SizedBox(height: 2),
                     Text(
                       '在线 ${r.onlineCount} · 座位 ${r.playerCount}/${r.maxSeats} · 盲注 ${r.smallBlind}/${r.bigBlind}\n'
-                      '翻前${r.allowPreflopRaise ? '全员可加' : '仅大盲可加'} · 上限 ${r.maxRaise}',
+                      '${r.matchLabel} · 翻前${r.allowPreflopRaise ? '全员可加' : '仅大盲可加'} · 上限 ${r.maxRaise}',
                       style: TextStyle(
                           color: const Color(0xFF9BB59A), fontSize: 12),
                     ),
@@ -487,12 +488,17 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
           startingChips: chips,
           bigBlind: blind,
           maxRaise: cap,
+          roundHands: _roundHands,
           allowPreflopRaise: _allowPreflopRaise);
     });
   }
 
   Widget _settings() {
     final bb = int.tryParse(_bbCtrl.text) ?? 0;
+    final cap = int.tryParse(_maxRaiseCtrl.text) ?? 0;
+    final levels = [
+      for (int i = 1; i <= 4; i++) (bb * i).clamp(0, cap.clamp(0, 5000))
+    ];
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -589,6 +595,48 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
             ),
           ],
         ]),
+        const SizedBox(height: 6),
+        Row(children: [
+          for (final n in [0, 10, 20]) ...[
+            if (n != 0) const SizedBox(width: 6),
+            Expanded(
+                child: Semantics(
+              selected: _roundHands == n,
+              child: TextButton(
+                onPressed: _busy
+                    ? null
+                    : () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _roundHands = n);
+                      },
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  backgroundColor: _roundHands == n
+                      ? const Color(0xFF255844)
+                      : const Color(0x551F423A),
+                  foregroundColor: _roundHands == n
+                      ? const Color(0xFFA3F4CA)
+                      : Colors.white70,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+                child: FittedBox(
+                    child: Text(matchTitle(n, 0),
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600))),
+              ),
+            )),
+          ],
+        ]),
+        if (_roundHands != 0 && bb >= 2 && cap >= bb)
+          Padding(
+              padding: const EdgeInsets.only(top: 7),
+              child: Text(
+                  _roundHands == 10
+                      ? '固定盲注，每 10 手结算表决。继续保留筹码。'
+                      : '每 5 手一档，大盲 ${levels.join(' → ')}。20 手后表决，继续保留筹码并恢复初始盲注。',
+                  style: const TextStyle(
+                      fontSize: 12, height: 1.5, color: Color(0xFFC2DACC)))),
         AnimatedSize(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero

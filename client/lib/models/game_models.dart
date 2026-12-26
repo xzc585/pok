@@ -66,6 +66,14 @@ class LegalActions {
 }
 
 class RoomSettings {
+  final int roundHands;
+  final int roundHand;
+  final int? nextBigBlind;
+  final int? baseBigBlind;
+  String get matchLabel => matchTitle(roundHands, roundHand);
+  String get blindChange => nextBigBlind == null || nextBigBlind == bigBlind
+      ? ''
+      : '下手盲注 ${nextBigBlind! ~/ 2}/$nextBigBlind';
   final bool allowPreflopRaise;
   final int startingChips;
   final int smallBlind;
@@ -74,6 +82,10 @@ class RoomSettings {
   final int maxSeats;
 
   const RoomSettings({
+    this.roundHands = 0,
+    this.roundHand = 0,
+    this.nextBigBlind,
+    this.baseBigBlind,
     this.allowPreflopRaise = false,
     required this.startingChips,
     required this.smallBlind,
@@ -83,6 +95,10 @@ class RoomSettings {
   });
 
   factory RoomSettings.fromJson(Map<String, dynamic>? json) => RoomSettings(
+        roundHands: json?['roundHands'] as int? ?? 0,
+        roundHand: json?['roundHand'] as int? ?? 0,
+        nextBigBlind: json?['nextBigBlind'] as int?,
+        baseBigBlind: json?['baseBigBlind'] as int?,
         allowPreflopRaise: json?['allowPreflopRaise'] == true,
         startingChips: json?['startingChips'] as int? ?? 1000,
         smallBlind: json?['smallBlind'] as int? ?? 5,
@@ -92,7 +108,16 @@ class RoomSettings {
       );
 }
 
+String matchTitle(int limit, int current) {
+  if (limit != 10 && limit != 20) return '自由局';
+  final type = limit == 20 ? '升盲' : '定局';
+  return current == 0 ? '$limit 手$type' : '$type $current/$limit 手';
+}
+
 class RoomListItem {
+  final int roundHands;
+  final int roundHand;
+  String get matchLabel => matchTitle(roundHands, roundHand);
   final bool allowPreflopRaise;
   final String roomCode;
   final String hostName;
@@ -107,6 +132,8 @@ class RoomListItem {
   final bool spectatable;
 
   const RoomListItem({
+    this.roundHands = 0,
+    this.roundHand = 0,
     this.allowPreflopRaise = false,
     required this.roomCode,
     required this.hostName,
@@ -122,6 +149,8 @@ class RoomListItem {
   });
 
   factory RoomListItem.fromJson(Map<String, dynamic> json) => RoomListItem(
+        roundHands: json['roundHands'] as int? ?? 0,
+        roundHand: json['roundHand'] as int? ?? 0,
         allowPreflopRaise: json['allowPreflopRaise'] == true,
         roomCode: json['roomCode'] as String? ?? '',
         hostName: json['hostName'] as String? ?? '',
@@ -389,7 +418,7 @@ class RoomState {
   final bool isSpectator;
   final int spectatorCount;
 
-  /// 真人筹码归零导致本会话结束（表决中）。
+  /// 真人筹码归零或打满约定手数（表决中）。
   final bool sessionEnded;
   final String? sessionEndedBy;
   final List<SessionEndVote> sessionVotes;
@@ -498,21 +527,119 @@ class RoomState {
   bool isSeatReady(int seat) => readySeats.contains(seat);
 }
 
+enum HandStreet {
+  preflop('翻前', 0),
+  flop('翻牌', 3),
+  turn('转牌', 4),
+  river('河牌', 5);
+
+  const HandStreet(this.label, this.cardCount);
+  final String label;
+  final int cardCount;
+}
+
+/// One public action. Never retain the full wire message or player credentials.
+class HandAction {
+  const HandAction._(this.phase, this.seat, this.name, this.action, this.paid,
+      this.to, this.pot, this.source);
+
+  final HandStreet phase;
+  final int seat;
+  final String name;
+  final String action;
+  final int paid;
+  final int to;
+  final int pot;
+  final String source;
+
+  // The server sends either a complete trace or none. If a newer server adds
+  // an unsupported action, fall back to the summary, not a partial replay.
+  static List<HandAction> parseList(Object? raw) {
+    if (raw is! List || raw.isEmpty) return const [];
+    const actions = {
+      'small_blind',
+      'big_blind',
+      'check',
+      'fold',
+      'call',
+      'raise',
+      'all_in',
+      'cap',
+      'refund',
+    };
+    const sources = {'player', 'timeout', 'bot', 'leave', 'system'};
+    final trace = <HandAction>[];
+    final phases = HandStreet.values.asNameMap();
+    for (final row in raw) {
+      if (row is! Map<String, dynamic>) return const [];
+      final phase = phases[row['phase']];
+      final seat = row['seat'];
+      final name = row['name'];
+      final paid = row['paid'];
+      final to = row['to'];
+      final pot = row['pot'];
+      if (phase == null ||
+          (trace.isNotEmpty && phase.index < trace.last.phase.index) ||
+          seat is! int ||
+          seat < 0 ||
+          seat >= 6 ||
+          name is! String ||
+          name.isEmpty ||
+          paid is! int ||
+          paid < 0 ||
+          to is! int ||
+          to < 0 ||
+          pot is! int ||
+          pot < 0 ||
+          !actions.contains(row['action']) ||
+          !sources.contains(row['source'])) {
+        return const [];
+      }
+      trace.add(HandAction._(phase, seat, name, row['action'] as String, paid,
+          to, pot, row['source'] as String));
+    }
+    return List.unmodifiable(trace);
+  }
+}
+
 class HandResult {
   final String roomCode;
+  final int? handNumber;
+  final List<HandAction> actions;
   final List<HandWinner> winners;
   final List<CardModel> communityCards;
   final int pot;
 
   const HandResult({
     required this.roomCode,
+    this.handNumber,
+    this.actions = const [],
     required this.winners,
     required this.communityCards,
     required this.pot,
   });
 
+  // Keep the original pot-by-pot rows for the detailed review.
+  String get payoutSummary {
+    final totals = <(int, String), int>{};
+    final labels = <(int, String), String>{};
+    for (final w in winners) {
+      if (w.amount <= 0) continue;
+      final key = (w.seat, w.name);
+      totals[key] = (totals[key] ?? 0) + w.amount;
+      labels[key] = w.handRank;
+    }
+    return totals.entries.map((e) {
+      final rank = labels[e.key]!;
+      final text = '${e.key.$2} 分得 ${e.value}';
+      return rank.isEmpty ? text : '$text · $rank';
+    }).join('   ');
+  }
+
   factory HandResult.fromJson(Map<String, dynamic> json) => HandResult(
         roomCode: json['roomCode'] as String,
+        handNumber: json['handNumber'] as int?,
+        actions: HandAction.parseList(json['actions']),
         winners: (json['winners'] as List? ?? [])
             .map((e) => HandWinner.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -524,6 +651,7 @@ class HandResult {
 }
 
 class HandWinner {
+  final int? potIndex;
   final int seat;
   final String name;
   final int amount;
@@ -531,6 +659,7 @@ class HandWinner {
   final List<CardModel> holeCards;
 
   const HandWinner({
+    this.potIndex,
     required this.seat,
     required this.name,
     required this.amount,
@@ -539,6 +668,7 @@ class HandWinner {
   });
 
   factory HandWinner.fromJson(Map<String, dynamic> json) => HandWinner(
+        potIndex: json['potIndex'] as int?,
         seat: json['seat'] as int,
         name: json['name'] as String,
         amount: json['amount'] as int,

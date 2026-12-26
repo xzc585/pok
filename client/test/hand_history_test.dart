@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pok_client/models/game_models.dart';
+import 'package:pok_client/models/hand_history.dart';
 import 'package:pok_client/widgets/hand_history_sheet.dart';
 import 'package:pok_client/widgets/playing_card.dart';
 
@@ -30,6 +31,58 @@ const _result = HandResult(
         seat: 1, name: '小明', amount: 40, handRank: '皇家同花顺', holeCards: _hole),
   ],
 );
+
+Map<String, dynamic> _move(
+        String phase, int seat, String action, int paid, int to, int pot,
+        [String source = 'player']) =>
+    {
+      'phase': phase,
+      'seat': seat,
+      'name': seat == 1 ? '小明' : '另一个人',
+      'action': action,
+      'paid': paid,
+      'to': to,
+      'pot': pot,
+      'source': source,
+      'holeCards': [
+        {'rank': '3', 'suit': 'c'},
+        {'rank': '4', 'suit': 'd'}
+      ],
+    };
+
+HandResult _record(int number,
+        {bool win = true, bool early = false, bool bad = false}) =>
+    HandResult.fromJson({
+      'roomCode': 'PK2356',
+      'handNumber': number,
+      'pot': early ? 15 : 120,
+      'communityCards': [
+        for (final c in _board) {'rank': c.rank, 'suit': c.suit}
+      ],
+      'winners': [
+        {
+          'seat': win ? 1 : 2,
+          'name': win ? '小明' : '另一个人',
+          'amount': early ? 15 : 120,
+          'potIndex': 0,
+          'handRank': early ? '对手弃牌' : '皇家同花顺',
+        }
+      ],
+      'actions': [
+        _move('preflop', 2, 'small_blind', 5, 5, 5, 'system'),
+        _move('preflop', 1, 'big_blind', 10, 10, 15, 'system'),
+        if (early)
+          _move('preflop', 2, 'fold', 0, 5, 15, 'leave')
+        else ...[
+          _move('preflop', 2, 'call', 5, 10, 20),
+          _move('preflop', 1, 'check', 0, 10, 20, 'timeout'),
+          _move('flop', 1, 'cap', 80, 80, 100),
+          _move('flop', 2, 'all_in', 50, 50, 150, 'bot'),
+          _move('flop', 1, 'refund', 30, 50, 120, 'system'),
+        ],
+        if (bad) _move('flop', 2, 'unknown', 50, 50, 150),
+      ],
+    });
 
 RoomState _room(
   int number, {
@@ -80,6 +133,58 @@ void main() {
   late HandHistory history;
   setUp(() => history = HandHistory());
   tearDown(() => history.dispose());
+
+  test('按手号过滤迟到结果，复盘只保存公开动作与本人底牌，识别退款和自动发牌', () {
+    history.observe(_room(2), _record(1), online: true, playerId: 'p1');
+    expect(history.entries, isEmpty);
+    history.observe(_room(2), _record(2), online: true, playerId: 'p1');
+    final hand = history.entries.single;
+    expect(hand.payouts.single.potIndex, 0);
+    expect(hand.hole.map((c) => c.rank), ['K', 'A']);
+    expect(
+        hand.actions, ['翻前 · 大盲 10', '翻前 · 过牌', '翻牌 · 封顶至 80', '翻牌 · 退回 30']);
+    expect(hand.steps.map((s) => s.event?.pot),
+        [5, 15, 20, 20, 100, 150, 120, null, null]);
+    expect(hand.steps.last.phase, HandStreet.river);
+    history.observe(_room(3), _record(3), online: true, playerId: 'p2');
+    expect(history.entries.first.hole, isEmpty);
+    expect(history.entries.first.received, 0);
+    expect(history.entries.first.actions, isEmpty);
+    history.observe(_room(4), _record(4, bad: true), online: true);
+    expect(history.entries.first.steps, isEmpty);
+    expect(history.entries.first.received, 120);
+  });
+
+  test('多底池按手统计，观战、未拿到底牌、漏手和跨局不累加连胜', () {
+    HandStats stats() => HandStats.fromNewest(history.entries);
+    history.observe(_room(1, spectating: true), _result, online: true);
+    history.observe(_room(2, showCards: false), _result, online: true);
+    expect(stats().winRate, '—');
+    history.observe(_room(3), _result, online: true);
+    history.observe(_room(4), _record(4, early: true), online: true);
+    history.observe(_room(5), _record(5, win: false), online: true);
+    expect(stats().played, 3);
+    expect(stats().wins, 2);
+    expect(stats().winRate, '67%');
+    expect(stats().streak, 2);
+    expect(stats().biggestPayout, 120);
+    history.observe(_room(6), _result, online: true);
+    history.observe(_room(7), _result, online: true);
+    history.observe(_room(9), _result, online: true);
+    history.observe(_room(10, spectating: true), _result, online: true);
+    history.observe(_room(11), _result, online: true);
+    history.observe(_room(0, phase: 'waiting'), null, online: true);
+    history.observe(_room(1), _result, online: true);
+    history.observe(_room(2), _result, online: true);
+    expect(stats().streak, 2);
+    for (int n = 3; n <= 22; n++) {
+      history.observe(_room(n), _record(n, win: false), online: true);
+    }
+    expect(stats().played, 20);
+    expect(stats().wins, 0);
+    expect(stats().streak, 0);
+    expect(stats().biggestPayout, 0);
+  });
 
   test('按结算逐笔保留多池分配，忽略重复、未结算、错桌和错牌面的结果', () {
     history.observe(_room(1, phase: 'river'), _result, online: true);
@@ -201,5 +306,60 @@ void main() {
     await tester.tap(find.byTooltip('关闭回顾'));
     await tester.pumpAndSettle();
     expect(find.text('回顾'), findsOneWidget);
+  });
+
+  Future<void> tap(WidgetTester tester, String label) async {
+    final button = find.text(label);
+    await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  }
+
+  testWidgets('小屏复盘按轮显示当时的公共牌，进退、退款和返回结算', (tester) async {
+    history.observe(_room(1), _record(1), online: true);
+    await open(tester);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.textContaining('主池'), findsOneWidget);
+    await tester.tap(find.text('逐步复盘'));
+    await tester.pumpAndSettle();
+    expect(find.text('下一步').hitTestable(), findsOneWidget);
+    expect(find.text('翻牌').hitTestable(), findsOneWidget);
+    expect(find.byType(PlayingCardWidget), findsNWidgets(2));
+    expect(find.text('小盲 5'), findsOneWidget);
+    await tap(tester, '下一步');
+    expect(find.text('大盲 10'), findsOneWidget);
+    await tap(tester, '翻牌');
+    expect(find.text('封顶至 80'), findsOneWidget);
+    expect(find.byType(PlayingCardWidget), findsNWidgets(5));
+    await tap(tester, '上一步');
+    expect(find.textContaining('超时'), findsOneWidget);
+    await tap(tester, '翻牌');
+    await tap(tester, '下一步');
+    await tap(tester, '下一步');
+    expect(find.text('退回 30'), findsOneWidget);
+    expect(find.text('底池 120'), findsOneWidget);
+    await tap(tester, '转牌');
+    expect(find.byType(PlayingCardWidget), findsNWidgets(6));
+    await tap(tester, '河牌');
+    expect(find.byType(PlayingCardWidget), findsNWidgets(7));
+    await tap(tester, '回到结算');
+    expect(find.text('分得 120'), findsOneWidget);
+  });
+
+  testWidgets('观战只回放公开行动，区分弃牌后补牌，轮到自己时退出复盘', (tester) async {
+    history.observe(_room(1, spectating: true), _record(1, early: true),
+        online: true);
+    await open(tester);
+    expect(find.text('胜率'), findsNothing);
+    await tap(tester, '逐步复盘');
+    expect(find.byType(PlayingCardWidget), findsNothing);
+    await tap(tester, '转牌');
+    expect(find.textContaining('弃牌结束'), findsOneWidget);
+    expect(find.byType(PlayingCardWidget), findsNWidgets(4));
+    history.observe(_room(2, phase: 'river', myTurn: true), null, online: true);
+    await tester.pumpAndSettle();
+    expect(find.text('牌局回顾'), findsNothing);
   });
 }

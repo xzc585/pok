@@ -7,9 +7,9 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "web": "node scripts/bundle-web.mjs",
-    "check:web": "node scripts/bundle-web.mjs --check && node --test scripts/table-actions.test.mjs",
+    "check:web": "node scripts/bundle-web.mjs --check && node --test scripts/table-actions.test.mjs scripts/records.test.mjs",
     "start": "node dist/index.js",
-    "test": "tsx --test src/game/handEval.test.ts src/game/PokerEngine.test.ts src/room/RoomManager.test.ts"
+    "test": "tsx --test src/game/handEval.test.ts src/game/PokerEngine.test.ts src/room/RoomManager.test.ts src/bot/BotAI.test.ts"
   },
   "dependencies": {
     "uuid": "^9.0.1",

@@ -558,7 +558,9 @@ class _StandingsSheetState extends State<StandingsSheet> {
             borderRadius: BorderRadius.circular(15)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(
-              '${(by == null || by.isEmpty) ? '有玩家' : by} 筹码归零 · 已选择 $count/${votes.length}',
+              by == null && r.settings.roundHands > 0
+                  ? '${r.settings.roundHands} 手打满 · 已选择 $count/${votes.length}'
+                  : '${(by == null || by.isEmpty) ? '有玩家' : by} 筹码归零 · 已选择 $count/${votes.length}',
               style:
                   const TextStyle(color: _gold, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
@@ -604,6 +606,9 @@ class _StandingsSheetState extends State<StandingsSheet> {
                   color: r.sessionVoteMismatch ? _red : _muted, fontSize: 12)),
           const Text('继续保留筹码。开新局恢复初始筹码，累计净分保留。',
               style: TextStyle(color: _muted, fontSize: 12)),
+          if (r.settings.blindChange.isNotEmpty)
+            Text('继续后${r.settings.blindChange}。',
+                style: const TextStyle(color: _mint, fontSize: 12)),
         ]));
   }
 

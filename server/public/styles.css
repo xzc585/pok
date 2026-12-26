@@ -1110,6 +1110,19 @@ body.landscape .table-stage {
 #tablePrefs { display: flex; gap: 16px; padding: 0 16px 8px; }
 #tablePrefs label { display: flex; align-items: center; gap: 5px; margin: 0; min-height: 36px; font-size: 13px; }
 #tablePrefs input { width: 17px; height: 17px; accent-color: #86dfa6; margin: 0; }
+.match-select { grid-template-columns: 1fr 1fr 1fr; }
+#matchHint:not(:empty) { line-height: 1.5; margin-top: 10px; color: #c2dacc; }
+#botNameList button { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+#botNameList small { color: #b8dcc9; font-size: 12px; }
+#botPickModal .modal-card { width: min(94%,390px); max-height: 94dvh; overflow-y: auto; }
+#propDetails { white-space: pre-line; line-height: 1.5; }
+#pot small { display: block; color: #b7d9c9; text-align: center; font-size: 10px; margin-top: 2px; }
+@media (orientation:portrait) and (max-height:650px) {
+  #pot:has(small) { top: 34%; }
+}
+@media (orientation:landscape) and (max-height:480px) {
+  #pot small { max-width: 80px; white-space: normal; }
+}
 @media (orientation:portrait) {
   #table .seat:is(:nth-child(2),:nth-child(3)) .cd-ring { right: auto; left: -10px; }
   #table .seat:is(:nth-child(5),:nth-child(6)) .cd-ring { right: -10px; }

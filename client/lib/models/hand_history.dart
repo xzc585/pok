@@ -3,9 +3,33 @@ import 'package:flutter/foundation.dart';
 import 'game_models.dart';
 import 'hand_strength.dart';
 
-/// A payout, not a player's profit. The server can award several pots to one
-/// seat and does not identify which pot a particular payment came from.
-typedef HandPayout = ({String name, String rank, int amount, bool mine});
+/// A player may receive more than one award. Older results omit pool IDs.
+typedef HandPayout = ({
+  String name,
+  String rank,
+  int amount,
+  bool mine,
+  int? potIndex,
+});
+
+/// If betting ended early, the dealer still reveals the rest of the board.
+/// These steps expose no synthetic player actions.
+typedef ReplayStep = ({HandStreet phase, HandAction? event});
+
+extension ActionDescription on HandAction {
+  String get description => switch (action) {
+        'small_blind' => '小盲 $paid',
+        'big_blind' => '大盲 $paid',
+        'check' => '过牌',
+        'fold' => '弃牌',
+        'call' => '跟注 $paid',
+        'raise' => '加注至 $to',
+        'all_in' => '全下至 $to',
+        'cap' => '封顶至 $to',
+        'refund' => '退回 $paid',
+        _ => '',
+      };
+}
 
 class HandHistoryEntry {
   HandHistoryEntry._({
@@ -18,6 +42,8 @@ class HandHistoryEntry {
     required this.folded,
     required this.payouts,
     required this.actions,
+    required this.steps,
+    required this.mySeat,
   });
 
   final int session;
@@ -29,10 +55,49 @@ class HandHistoryEntry {
   final bool folded;
   final List<HandPayout> payouts;
   final List<String> actions;
+  final List<ReplayStep> steps;
+  final int? mySeat;
 
   late final strength = HandStrength.evaluate(hole, board);
+  bool get participated => !spectator && hole.length == 2;
+  bool get foldWin => payouts.any((p) => p.rank == '对手弃牌');
   int get received =>
       payouts.where((w) => w.mine).fold(0, (sum, w) => sum + w.amount);
+}
+
+/// A split pot counts as a win once. Only adjacent hands in a single session
+/// with a known personal result can extend a streak.
+class HandStats {
+  const HandStats._(this.played, this.wins, this.biggestPayout, this.streak);
+  final int played, wins, biggestPayout, streak;
+  String get winRate => played == 0 ? '—' : '${(wins * 100 / played).round()}%';
+
+  factory HandStats.fromNewest(List<HandHistoryEntry> entries) {
+    var played = 0, wins = 0, biggest = 0, streak = 0, run = 0;
+    HandHistoryEntry? previous;
+    for (final hand in entries) {
+      if (!hand.participated) {
+        run = 0;
+        continue;
+      }
+      played++;
+      final received = hand.received;
+      if (received <= 0) {
+        run = 0;
+        continue;
+      }
+      wins++;
+      if (received > biggest) biggest = received;
+      if (previous?.session != hand.session ||
+          previous?.number != hand.number + 1) {
+        run = 0;
+      }
+      run++;
+      if (run > streak) streak = run;
+      previous = hand;
+    }
+    return HandStats._(played, wins, biggest, streak);
+  }
 }
 
 /// Owned by a single TableScreen. Never persists a whole room or an opponent's
@@ -49,7 +114,8 @@ class HandHistory extends ChangeNotifier {
   List<HandHistoryEntry> get entries => List.unmodifiable(_entries);
   bool get myTurn => _turn != null;
 
-  void observe(RoomState? room, HandResult? result, {required bool online}) {
+  void observe(RoomState? room, HandResult? result,
+      {required bool online, String? playerId}) {
     final previousTurn = myTurn;
     final changedTable = _roomCode != room?.roomCode;
     if (changedTable) {
@@ -84,22 +150,43 @@ class HandHistory extends ChangeNotifier {
     }
     final me = room.isSpectator
         ? null
-        : room.seats.where((s) => s.seat == room.yourSeat).firstOrNull;
+        : room.seats
+            .where((s) =>
+                !s.isBot &&
+                s.seat == room.yourSeat &&
+                (playerId == null || s.id == playerId))
+            .singleOrNull;
     _observeTurn(room, me);
 
     // The server sends the terminal room_state immediately before hand_result.
-    // hand_result has no hand number, so require a matching table and board.
+    // Require a matching table and board even if a hand number is supplied.
     final duplicate = latest?.session == _session && latest?.number == _number;
     if (result == null ||
         duplicate ||
         _number < 1 ||
         room.phase != 'hand_over' ||
         result.roomCode != room.roomCode ||
+        (result.handNumber != null && result.handNumber != room.handNumber) ||
         !_sameBoard(result.communityCards, room.communityCards)) {
       if (previousTurn != myTurn || changedTable) notifyListeners();
       return;
     }
     final cards = me?.holeCards;
+    final events = result.actions;
+    final steps = <ReplayStep>[];
+    if (events.isNotEmpty &&
+        events.last.phase.cardCount <= result.communityCards.length) {
+      for (final phase in HandStreet.values) {
+        if (phase.cardCount > result.communityCards.length) break;
+        final before = steps.length;
+        for (final action in events.where((a) => a.phase == phase)) {
+          steps.add((phase: phase, event: action));
+        }
+        if (steps.length == before && phase.index > events.last.phase.index) {
+          steps.add((phase: phase, event: null));
+        }
+      }
+    }
     _entries.insert(
         0,
         HandHistoryEntry._(
@@ -111,14 +198,25 @@ class HandHistory extends ChangeNotifier {
               ? List.unmodifiable(cards)
               : const [],
           spectator: me == null,
+          mySeat: me?.seat,
           folded: me?.folded == true,
           payouts: List.unmodifiable(result.winners.map((w) => (
                 name: w.name,
                 rank: w.handRank,
+                potIndex: w.potIndex,
                 amount: w.amount,
                 mine: me != null && w.seat == me.seat && w.name == me.name,
               ))),
-          actions: me == null ? const [] : List.unmodifiable(_actions),
+          steps: List.unmodifiable(steps),
+          actions: me == null
+              ? const []
+              : List.unmodifiable(steps.isEmpty
+                  ? _actions
+                  : [
+                      for (final action in events)
+                        if (action.seat == me.seat && action.name == me.name)
+                          '${action.phase.label} · ${action.description}'
+                    ]),
         ));
     if (_entries.length > limit) _entries.removeLast();
     notifyListeners();

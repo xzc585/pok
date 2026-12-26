@@ -176,6 +176,34 @@ void main() {
     expect(tester.takeException(), isNull);
   }, variant: platform);
 
+  testWidgets('赛制独立于筹码预设，按上限预览升盲，默认自由局', (tester) async {
+    await open(tester);
+    await fill(tester, '你的昵称', '阿杰');
+    await tap(tester, '20 手升盲');
+    await tap(tester, '快节奏');
+    expect(find.textContaining('10 → 20 → 30 → 40'), findsOneWidget);
+    await tap(tester, '自定义');
+    await fill(tester, '每轮累计加注上限', '25');
+    expect(find.textContaining('10 → 20 → 25 → 25'), findsOneWidget);
+    await tap(tester, '创建房间');
+    expect(client.requests.last['roundHands'], 20);
+    await tap(tester, '10 手定局');
+    await tap(tester, '创建房间');
+    expect(client.requests.last['roundHands'], 10);
+    await tap(tester, '自由局');
+    await tap(tester, '创建房间');
+    expect(client.requests.last.containsKey('roundHands'), false);
+    final settings = RoomSettings.fromJson({
+      'roundHand': 5,
+      'roundHands': 20,
+      'bigBlind': 10,
+      'nextBigBlind': 20,
+    });
+    expect(settings.matchLabel, '升盲 5/20 手');
+    expect(settings.blindChange, '下手盲注 10/20');
+    expect(tester.takeException(), isNull);
+  }, variant: platform);
+
   testWidgets('自定义设置可在小屏展开，非法上限不发请求，修正后可创建', (tester) async {
     await open(tester);
     await fill(tester, '你的昵称', '小红');

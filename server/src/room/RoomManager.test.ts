@@ -11,6 +11,7 @@ class Peer extends EventEmitter {
   states: RoomStatePayload[] = [];
   rooms: RoomListItem[] = [];
   results = 0;
+  result?: Extract<ServerMessage, {type:'hand_result'}>['result'];
   private expectedError?: RegExp;
 
   constructor(manager: RoomManager) {
@@ -22,7 +23,10 @@ class Peer extends EventEmitter {
     const msg: ServerMessage = JSON.parse(raw);
     if (msg.type === 'room_state') this.states.push(msg.state);
     if (msg.type === 'room_list') this.rooms = msg.rooms;
-    if (msg.type === 'hand_result') this.results++;
+    if (msg.type === 'hand_result') {
+      this.results++;
+      this.result = msg.result;
+    }
     if (msg.type === 'error') {
       if (!this.expectedError) assert.fail(msg.message);
       assert.match(msg.message, this.expectedError);
@@ -296,6 +300,33 @@ test('行动轮开始时已离线，回座不延长 8 秒，下一轮恢复 30 �
   assert.equal(back.states.length, 2);
 });
 
+test('非行动位主动离桌仅弃自己的牌，原行动位保留操作权和截止时间', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const manager = new RoomManager();
+  const [a, b, c] = [new Peer(manager), new Peer(manager), new Peer(manager)];
+  a.request({ type: 'create_room', name: 'A' });
+  const { roomCode } = a.state;
+  b.request({ type: 'join_room', name: 'B', roomCode });
+  c.request({ type: 'join_room', name: 'C', roomCode });
+  a.request({ type: 'start_game' });
+  const { actionDeadline, currentSeat, pot } = a.state;
+  assert.equal(currentSeat, 0);
+  t.mock.timers.tick(5_000);
+  b.request({ type: 'leave_room' });
+  assert.equal(a.state.currentSeat, currentSeat);
+  assert.equal(a.state.legalActions?.callAmount, 10);
+  assert.equal(c.state.legalActions, null);
+  assert.equal(a.state.actionDeadline, actionDeadline);
+  assert.equal(a.state.pot, pot);
+  t.mock.timers.tick(24_999);
+  assert.equal(a.results, 0);
+  t.mock.timers.tick(1);
+  assert.equal(a.results, 1);
+  assert.deepEqual(a.result?.actions?.filter(x => x.action === 'fold').map(x => [x.name, x.source]),
+    [['B', 'leave'], ['A', 'timeout']]);
+  assert.equal(a.state.actionDeadline, null);
+});
+
 test('主动离席仍立即弃牌并清理座位及计时器', (t) => {
   const { a, b, tick } = setup(t);
   a.request({ type: 'leave_room' });
@@ -321,6 +352,56 @@ test('表决期间未投票就断线，默认继续，仍能正常完成表决',
   a.request({ type: 'session_choice', choice: 'continue' });
   assert.equal(a.state.sessionEnded, false);
   assert.equal(a.state.awaitingReady, true);
+});
+
+test('弃牌结束后仅赢家本人保留自己的暗牌，复盘注明超时且不含底牌', (t) => {
+  const { a, b, tick } = setup(t);
+  tick(30_001);
+  assert.equal(a.state.phase, 'hand_over');
+  assert.equal(a.state.seats[1].holeCards, undefined);
+  assert.equal(b.state.seats[1].holeCards?.length, 2);
+  assert.deepEqual(a.result?.winners[0].holeCards, []);
+  assert.equal(a.result?.actions?.find(step => step.action === 'fold')?.source, 'timeout');
+  assert.ok(!JSON.stringify(b.result?.actions).includes('holeCards'));
+  assert.equal(a.result?.handNumber, 1);
+});
+
+for (const roundHands of [10, 20]) {
+  test(`${roundHands} 手一轮，达标后表决，继续保留筹码并回到初始盲注`, (t) => {
+    const { a, b } = setup(t, { roundHands, bigBlind: 11, maxRaise: 35 });
+    for (let i = 1; i <= roundHands; i++) {
+      const expected = roundHands === 20 ? Math.min(35, 11 * Math.ceil(i / 5)) : 11;
+      assert.equal(a.state.settings.roundHand, i);
+      assert.equal(a.state.settings.bigBlind, expected);
+      assert.equal(a.state.smallBlind, Math.floor(expected/2));
+      assert.equal(Math.max(...a.state.seats.map(s => s.bet)), expected);
+      const actor = a.state.currentSeat === 0 ? a : b;
+      actor.request({ type: 'action', action: 'fold' });
+      assert.equal(a.state.sessionEnded, i === roundHands);
+      if (i === roundHands) {
+        assert.equal(a.state.sessionEndedBy, null);
+        assert.equal(a.state.settings.nextBigBlind, 11);
+        assert.equal(a.state.awaitingReady, false);
+        a.request({ type: 'ready' }, /排行榜/);
+        a.request({ type: 'session_choice', choice: 'continue' });
+        b.request({ type: 'session_choice', choice: 'continue' });
+        assert.equal(a.state.awaitingReady, true);
+      }
+      a.request({type:'ready'});
+      b.request({type:'ready'});
+    }
+    assert.equal(a.state.handNumber, roundHands + 1);
+    assert.equal(a.state.settings.roundHand, 1);
+    assert.equal(a.state.settings.bigBlind, 11);
+    assert.equal(a.state.ranking.reduce((n,p) => n+p.totalBuyIn,0), 2000);
+  });
+}
+
+test('非预设手数仍按自由局处理', t => {
+  const {a} = setup(t, {roundHands: 1});
+  a.request({type:'action',action:'fold'});
+  assert.equal(a.state.settings.roundHands, 0);
+  assert.equal(a.state.sessionEnded, false);
 });
 
 test('机器人回合无真人倒计时，切回真人时只广播一次带时限的状态', (t) => {

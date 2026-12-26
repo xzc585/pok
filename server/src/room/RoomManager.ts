@@ -108,6 +108,21 @@ const BOT_NAMES = [
   '投资人',
   '大亨',
 ];
+
+// Blind levels are derived from the hand number so returning to a table never
+// restarts a level. Only the explicit 20-hand game has rising blinds.
+function settingsAt(room: Room, hand = room.engine.handNumber): RoomSettings {
+  const settings = room.settings;
+  const roundHands = settings.roundHands || 0;
+  if (!roundHands) return settings;
+  const roundHand = hand > 0 ? (hand - 1) % roundHands + 1 : 0;
+  const base = settings.bigBlind;
+  const blindAt = (index: number) => roundHands === 20
+    ? Math.min(settings.maxRaise, 5000, base * (1 + Math.floor(index / 5))) : base;
+  const bigBlind = blindAt(Math.max(0, roundHand - 1));
+  return { ...settings, roundHand, baseBigBlind: base, bigBlind,
+    smallBlind: Math.floor(bigBlind / 2), nextBigBlind: blindAt(roundHand % roundHands) };
+}
 const RECONNECT_GRACE_MS = 5 * 60 * 1000;
 /** 所有真人都不在线持续此时长后销毁房间 */
 const EMPTY_ONLINE_DESTROY_MS = 5 * 60 * 1000;
@@ -342,6 +357,7 @@ export class RoomManager {
     engine.allowPreflopRaise = allowPreflopRaise;
 
     const settings: RoomSettings = {
+      roundHands: msg.roundHands === 10 || msg.roundHands === 20 ? msg.roundHands : 0,
       startingChips,
       smallBlind,
       bigBlind,
@@ -427,6 +443,7 @@ export class RoomManager {
       const joinable =
         (room.engine.phase === 'waiting' || room.engine.phase === 'hand_over') &&
         room.engine.seats.length < MAX_SEATS;
+      const current = settingsAt(room);
       list.push({
         roomCode: room.code,
         hostName: host?.name ?? '未知',
@@ -434,8 +451,10 @@ export class RoomManager {
         playerCount: room.engine.seats.length,
         onlineCount: onlineCount + room.spectators.size,
         maxSeats: MAX_SEATS,
-        smallBlind: room.settings.smallBlind,
-        bigBlind: room.settings.bigBlind,
+        roundHands: current.roundHands,
+        roundHand: current.roundHand,
+        smallBlind: current.smallBlind,
+        bigBlind: current.bigBlind,
         maxRaise: room.settings.maxRaise,
         allowPreflopRaise: room.settings.allowPreflopRaise,
         joinable,
@@ -932,32 +951,8 @@ export class RoomManager {
     seat: number,
     p: SeatPlayer,
   ): void {
-    let needAfter = false;
-    if (!p.folded && !p.allIn) {
-      if (room.engine.currentSeat === seat) {
-        room.engine.applyAction(seat, 'fold');
-        needAfter = true;
-      } else if (
-        room.engine.phase !== 'waiting' &&
-        room.engine.phase !== 'hand_over' &&
-        room.engine.phase !== 'showdown'
-      ) {
-        // 非行动位也要弃牌，并让引擎推进（只剩一人时立即亮牌/结算）
-        const prev = room.engine.currentSeat;
-        room.engine.currentSeat = seat;
-        const r = room.engine.applyAction(seat, 'fold');
-        if (!r.ok) {
-          room.engine.currentSeat = prev;
-          p.folded = true;
-          p.lastAction = 'fold';
-        } else {
-          needAfter = true;
-        }
-      } else {
-        p.folded = true;
-        p.lastAction = 'fold';
-      }
-    }
+    const { currentSeat, phase } = room.engine;
+    room.engine.foldOnLeave(seat);
 
     // 先兑现再清零，标记为离席而非玩破产
     this.recordCashOut(room, p.name, p.chips);
@@ -974,7 +969,8 @@ export class RoomManager {
     room.readySeats.delete(seat);
     this.transferHostIfNeeded(room, p.id);
 
-    if (needAfter) {
+    // 同轮仍由原玩家行动时保留原定时器，不能因他人离席延长倒计时。
+    if (room.engine.phase !== phase || room.engine.currentSeat !== currentSeat) {
       this.afterAction(room);
     } else {
       this.broadcastAll(room);
@@ -1127,8 +1123,8 @@ export class RoomManager {
         return want;
       }
     }
-    const free = BOT_NAMES.find((n) => !usedNames.has(n));
-    if (free) return free;
+    const free = BOT_NAMES.filter((n) => !usedNames.has(n));
+    if (free.length) return free[Math.floor(Math.random() * free.length)];
     for (let i = 2; i < 20; i++) {
       const n = `神秘人${i}`;
       if (!usedNames.has(n)) return n;
@@ -1535,8 +1531,9 @@ export class RoomManager {
     this.clearSessionEndState(room);
     room.engine.seats = room.engine.seats.filter((p) => p.chips > 0 || !p.isBot);
     room.engine.lastResult = null;
-    room.engine.smallBlind = room.settings.smallBlind;
-    room.engine.bigBlind = room.settings.bigBlind;
+    const level = settingsAt(room, room.engine.handNumber + 1);
+    room.engine.smallBlind = level.smallBlind;
+    room.engine.bigBlind = level.bigBlind;
     room.engine.maxRaiseSize = room.settings.maxRaise;
     room.engine.allowPreflopRaise = room.settings.allowPreflopRaise;
     room.engine.startHand();
@@ -1762,7 +1759,8 @@ export class RoomManager {
       this.emitHandResult(room);
       // 先清局中离席幽灵，再判断是否有人玩破产
       this.purgeLeftMidHandSeats(room);
-      if (this.hasBrokeHuman(room)) {
+      const hands = room.settings.roundHands;
+      if (this.hasBrokeHuman(room) || (hands && room.engine.handNumber % hands === 0)) {
         this.enterSessionEndVote(room);
       } else {
         this.enterReadyPhase(room);
@@ -1775,10 +1773,12 @@ export class RoomManager {
   private emitHandResult(room: Room): void {
     const result = room.engine.lastResult;
     if (!result) return;
-    result.roomCode = room.code;
+    // An uncontested hand never exposes the winner's cards to opponents or spectators.
+    const publicResult = { ...result, roomCode: room.code, winners: result.winners.map(w =>
+      w.handRank === '对手弃牌' ? { ...w, holeCards: [] } : w) };
     for (const [, client] of this.clients) {
       if (client.roomCode !== room.code) continue;
-      this.send(client, { type: 'hand_result', result });
+      this.send(client, { type: 'hand_result', result: publicResult });
     }
   }
 
@@ -1844,8 +1844,8 @@ export class RoomManager {
         return;
       }
       const r = legal.check
-        ? room.engine.applyAction(seat, 'check')
-        : room.engine.applyAction(seat, 'fold');
+        ? room.engine.applyAction(seat, 'check', undefined, 'timeout')
+        : room.engine.applyAction(seat, 'fold', undefined, 'timeout');
       if (r.ok) this.afterAction(room);
       else this.broadcastAll(room);
     }, ms);
@@ -1880,7 +1880,9 @@ export class RoomManager {
   private buildState(room: Room, viewerId: string): RoomStatePayload {
     const engine = room.engine;
     const viewerSeat = room.seatByPlayer.get(viewerId) ?? null;
-    const showAll = engine.phase === 'showdown' || engine.phase === 'hand_over';
+    const showAll = engine.phase === 'showdown' || (engine.phase === 'hand_over' &&
+      !!engine.lastResult && !engine.lastResult.winners.some(w => w.handRank === '对手弃牌'));
+    const settings = settingsAt(room);
     const blinds = this.inferBlindSeats(engine);
 
     const micOnByPlayer = new Map<string, boolean>();
@@ -1898,9 +1900,7 @@ export class RoomManager {
       const isViewer = p.id === viewerId;
       const reveal =
         isViewer ||
-        (showAll && !p.folded && p.holeCards.length > 0) ||
-        (engine.phase === 'hand_over' &&
-          engine.lastResult?.winners.some((w) => w.seat === p.seat));
+        (showAll && !p.folded && p.holeCards.length > 0);
       const micOn = !p.isBot && !!micOnByPlayer.get(p.id);
       if (micOn) micOnSeats.push(p.seat);
 
@@ -1982,10 +1982,10 @@ export class RoomManager {
       roomCode: room.code,
       hostId: room.hostId,
       phase: engine.phase,
-      settings: room.settings,
+      settings,
       maxSeats: room.settings.maxSeats,
-      smallBlind: room.settings.smallBlind,
-      bigBlind: room.settings.bigBlind,
+      smallBlind: settings.smallBlind,
+      bigBlind: settings.bigBlind,
       pot: engine.seats.reduce((s, p) => s + p.totalBet, 0),
       sidePots: engine.computeSidePots(),
       communityCards: engine.communityCards,

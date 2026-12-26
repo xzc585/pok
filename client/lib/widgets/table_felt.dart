@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 
 import '../models/game_models.dart';
 import '../models/hand_strength.dart';
+import 'payout_flight.dart';
 import 'playing_card.dart';
+
+const _boardSize = Size(258, 126);
+const _potHeight = 28.0;
 
 /// Keep the board and the six seats in separate bands, including on short screens.
 class TableFelt extends StatelessWidget {
@@ -22,6 +26,23 @@ class TableFelt extends StatelessWidget {
   final HandResult? result;
   final Widget Function(SeatModel seat) seatBuilder;
   final Map<int, String> bubbles;
+
+  HandResult? get _settlement {
+    final r = result;
+    if (r == null ||
+        room.phase != 'hand_over' ||
+        room.roomCode != r.roomCode ||
+        (r.handNumber != null && r.handNumber != room.handNumber) ||
+        room.communityCards.length != r.communityCards.length) {
+      return null;
+    }
+    for (var i = 0; i < r.communityCards.length; i++) {
+      final card = room.communityCards[i];
+      final other = r.communityCards[i];
+      if (card.rank != other.rank || card.suit != other.suit) return null;
+    }
+    return r;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -49,6 +70,24 @@ class TableFelt extends StatelessWidget {
             x, top ? gap : h - gap - seatHeight, width, seatHeight);
       }
 
+      final result = _settlement;
+      final payouts = <int, SeatPayout>{};
+      if (result != null) {
+        for (final winner in result.winners) {
+          final target = room.seats
+              .where((s) => s.seat == winner.seat && s.name == winner.name)
+              .firstOrNull;
+          if (target == null || winner.amount <= 0) continue;
+          final sum = (payouts[target.seat]?.amount ?? 0) + winner.amount;
+          payouts[target.seat] = (bounds: rect(target), amount: sum);
+        }
+      }
+
+      // Match the board's BoxFit.contain and fixed-height top row exactly.
+      final scale =
+          math.min(w * .86 / _boardSize.width, boardHeight / _boardSize.height);
+      final potCenter =
+          Offset(w / 2, h / 2 - (_boardSize.height - _potHeight) * scale / 2);
       return Stack(children: [
         const Positioned.fill(
             child: RepaintBoundary(child: CustomPaint(painter: _Cloth()))),
@@ -66,6 +105,11 @@ class TableFelt extends StatelessWidget {
             key: ValueKey(s.seat),
             rect: rect(s),
             child: FittedBox(fit: BoxFit.scaleDown, child: seatBuilder(s)),
+          ),
+        if (room.phase == 'hand_over')
+          Positioned.fill(
+            key: ValueKey((room.roomCode, room.handNumber)),
+            child: PayoutFlight(origin: potCenter, payouts: payouts),
           ),
         for (final s in room.seats)
           if (bubbles.containsKey(s.seat))
@@ -114,10 +158,10 @@ class _Board extends StatelessWidget {
     final reduced = MediaQuery.disableAnimationsOf(context);
     const gold = Color(0xFFFFDC8D);
     return SizedBox(
-      width: 258,
-      height: 126,
+      width: _boardSize.width,
+      height: _boardSize.height,
       child:
-          Column(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         if (waiting)
           const Text('P O K',
               style: TextStyle(
@@ -126,24 +170,28 @@ class _Board extends StatelessWidget {
                   fontWeight: FontWeight.w900,
                   letterSpacing: 4))
         else
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            const Icon(Icons.toll_rounded, size: 17, color: gold),
-            const SizedBox(width: 6),
-            TweenAnimationBuilder<double>(
-              key: ValueKey(room.handNumber),
-              duration:
-                  reduced ? Duration.zero : const Duration(milliseconds: 240),
-              tween: Tween(end: amount.toDouble()),
-              curve: Curves.easeOutCubic,
-              builder: (_, n, __) => Text('底池 ${n.round()}',
-                  textScaler: TextScaler.noScaling,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 18,
-                      color: gold,
-                      fontFeatures: [FontFeature.tabularFigures()])),
-            ),
-          ]),
+          SizedBox(
+              height: _potHeight,
+              child:
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                const Icon(Icons.toll_rounded, size: 17, color: gold),
+                const SizedBox(width: 6),
+                TweenAnimationBuilder<double>(
+                  key: ValueKey(room.handNumber),
+                  duration: reduced
+                      ? Duration.zero
+                      : const Duration(milliseconds: 240),
+                  tween: Tween(end: amount.toDouble()),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, n, __) => Text('底池 ${n.round()}',
+                      textScaler: TextScaler.noScaling,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 18,
+                          color: gold,
+                          fontFeatures: [FontFeature.tabularFigures()])),
+                ),
+              ])),
         Row(mainAxisAlignment: MainAxisAlignment.center, children: [
           for (var i = 0; i < 5; i++) ...[
             if (i > 0) const SizedBox(width: 5),

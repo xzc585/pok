@@ -1,9 +1,9 @@
 {
   "force": false,
-  "versionName": "1.4.15",
-  "versionCode": 23,
-  "sizeBytes": 60101517,
-  "sha256": "6790b1bb77f277fab86a5a3f30576e56bd90c6bc38654233527e61a2cb21baeb",
-  "notes": "开房可选翻前全员加注，默认仍为仅大盲。等待时可预选一次免费过牌，遇加注自动取消。加注前可看剩余筹码。修复盲注全下时牌局卡住的问题。",
-  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=23"
+  "versionName": "1.4.16",
+  "versionCode": 24,
+  "sizeBytes": 60232677,
+  "sha256": "049d6e0b8c9abfb8d588ff2b0d0441f7b96c7e181a0b334af01d8211577da20f",
+  "notes": "开房可选 10 手定局或 20 手升盲，五位机器人各有打法。牌局回顾新增逐步复盘和近 20 手个人战绩。结算按座位派彩，修复边池结算和他人离桌跳过回合的问题。",
+  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=24"
 }
