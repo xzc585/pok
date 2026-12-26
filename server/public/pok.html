@@ -217,6 +217,7 @@ input {
 }
 
 .topbar {
+  z-index: 5;
   display: flex; justify-content: space-between; align-items: center;
   padding: 8px 10px;
   padding-top: max(8px, env(safe-area-inset-top, 0px));
@@ -252,14 +253,40 @@ input {
   color: #ffe082;
   border-color: rgba(255, 213, 79, 0.55);
 }
-.rebuy-card .rebuy-hint {
-  margin: 10px 0 14px;
-  color: var(--gold-soft);
-  font-size: 15px;
-  font-weight: 700;
+.modal-card.rebuy-card {
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   text-align: center;
 }
-.rebuy-card .btn.block { width: 100%; margin-top: 8px; }
+.rebuy-card .rebuy-hint, .rebuy-card .rebuy-count {
+  margin: 8px 0;
+  color: #cfdfd5;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.rebuy-preview {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  border-radius: 10px;
+  padding: 10px 4px;
+  background: rgba(0,0,0,.22);
+  color: var(--gold-soft);
+  font-size: 12px;
+}
+.rebuy-preview strong {
+  display: block;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+  font-size: 22px;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+#rebuyAfter { color: #ffe082; }
+.rebuy-card .btn.block { width: 100%; min-height: 44px; margin-top: 8px; }
+#btnRebuyConfirm[data-reset="true"] { background: var(--danger); color: #fff; }
 .icon-btn.offline-pulse {
   color: #81c784;
   box-shadow: 0 0 0 2px rgba(129,199,132,.35);
@@ -380,6 +407,7 @@ body.immersive .felt {
 }
 
 .av-wrap { position: relative; width: 38px; height: 38px; margin: 0 auto; }
+button.av { padding: 0; border: 0; color: inherit; cursor: pointer; }
 .av {
   width: 38px; height: 38px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
@@ -456,6 +484,7 @@ body.immersive .felt {
 .rank-chips { color: #ffe082; font-weight: 700; flex-shrink: 0; }
 
 .host-bar, .action-bar {
+  z-index: 5;
   margin: 0 10px 8px;
   padding: 10px;
   background: rgba(16,32,24,.96);
@@ -621,13 +650,12 @@ body.immersive .felt {
 .prop-pop {
   position: fixed;
   z-index: 46;
-  width: 168px;
-  padding: 8px 8px 10px;
+  width: min(252px, calc(100vw - 16px));
+  padding: 10px;
   background: rgba(18, 34, 26, 0.96);
   border: 1px solid rgba(201, 162, 39, 0.55);
   border-radius: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  transform: translate(-50%, -100%);
   pointer-events: auto;
 }
 .prop-pop-arrow {
@@ -642,9 +670,6 @@ body.immersive .felt {
   border-bottom: 1px solid rgba(201, 162, 39, 0.55);
   transform: rotate(45deg);
 }
-.prop-pop.below {
-  transform: translate(-50%, 12px);
-}
 .prop-pop.below .prop-pop-arrow {
   top: -7px;
   bottom: auto;
@@ -656,7 +681,7 @@ body.immersive .felt {
 .prop-pop-title {
   text-align: center;
   color: var(--gold);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   margin-bottom: 6px;
   white-space: nowrap;
@@ -665,23 +690,28 @@ body.immersive .felt {
 }
 .prop-pop-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: calc(100dvh - 68px);
+  overflow-y: auto;
 }
+.prop-group { align-self: center; font-size: 12px; color: #b4cec0; }
 .prop-item {
   text-align: center;
-  padding: 8px 2px 6px;
+  min-height: 54px;
+  padding: 5px 0;
   background: #1a2e24;
   border-radius: 8px;
   border: 1px solid rgba(201, 162, 39, 0.28);
   color: var(--gold-soft);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
 }
+.prop-item:active { background: #365946; border-color: var(--gold); }
 .prop-item .pe {
   display: block;
-  font-size: 20px;
+  font-size: 23px;
   margin-bottom: 2px;
 }
 
@@ -758,7 +788,9 @@ body.immersive .felt {
     margin: 2px auto;
   }
   body.immersive .felt {
-    max-height: calc(100dvh - 100px);
+    min-height: 0;
+    max-height: 100%;
+    margin: 4px auto;
   }
   #seats {
     padding: 9% 6% 11% 6%;
@@ -795,6 +827,57 @@ body.immersive .felt {
 
 body.landscape .table-stage {
   padding: 0;
+}
+
+/* 小屏横置时给头像留出独立点击区域，避免加注栏把牌桌挤到顶栏后面。 */
+@media (orientation: landscape) and (max-height: 480px) {
+  .turn-banner {
+    position: absolute;
+    z-index: 6;
+    top: calc(5px + env(safe-area-inset-top, 0px));
+    left: 42%;
+    transform: translateX(-50%);
+    border-radius: 20px;
+    padding: 2px 10px 2px 3px;
+    font-size: 12px;
+  }
+  .action-bar, body.immersive .action-bar {
+    display: flex; gap: 12px; align-items: center;
+    margin-bottom: 4px; padding: 4px 10px;
+  }
+  .raise-box, .act-btns { flex: 1; min-width: 0; }
+  .act-btns { display: grid; grid-template-columns: 1fr 1fr; margin: 0; gap: 4px; }
+  body.immersive .act-btns .btn { padding: 2px; min-width: 0; }
+  .seat { width: 106px; }
+  .seat-stack {
+    display: grid;
+    grid-template-columns: 34px minmax(0,1fr);
+    grid-template-rows: repeat(4, 13px);
+    gap: 0 5px;
+  }
+  .seat-stack .av-wrap { grid-column: 1; grid-row: 1 / 5; }
+  .seat-stack > :is(.name,.chips,.bet,.act,.rm-bot) { grid-column: 2; }
+  .seat-stack .holes { position: absolute; left: 100%; top: 10px; }
+  .seat-stack .cd-ring { position: absolute; right: 100%; top: 10px; }
+  .seat-stack .bubble { position: absolute; bottom: 100%; }
+  .pot { left: 26%; top: 50%; }
+  .board { top: 50%; }
+  .modal-card.rebuy-card { padding: 8px 12px; }
+  .rebuy-card .btn.block { width: auto; min-width: 90px; }
+}
+
+@media (orientation: portrait) and (max-height: 760px) {
+  .seat-stack .holes:has(.back) { display: none; }
+  .seat-stack .cd-ring { position: absolute; top: 0; right: -10px; }
+  .seat .mic-tag { display: none; }
+  body.immersive .action-bar { padding: 6px; }
+  body.immersive .act-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  body.immersive .act-btns .btn { min-height: 42px; padding: 4px; }
+}
+
+@media (orientation: portrait) and (max-height: 625px) {
+  .seat:first-child .holes { position: absolute; left: 100%; top: 24px; }
+  .seat:first-child { top: 82% !important; }
 }
 
 .prop-flight {
@@ -1013,12 +1096,17 @@ body.landscape .table-stage {
 
       <button id="btnMic" class="mic-fab" type="button" title="开麦/闭麦">🎤</button>
 
-      <div id="rebuyModal" class="modal hidden">
+      <div id="rebuyModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rebuyTitle">
         <div class="modal-card rebuy-card">
-          <h3>补筹</h3>
-          <p class="muted small">随时可补 · 每次 +100 筹码（娱乐用）</p>
-          <p id="rebuyHint" class="rebuy-hint">当前筹码 —</p>
-          <button id="btnRebuyConfirm" class="btn gold block" type="button">确认补筹 +100</button>
+          <h3 id="rebuyTitle">补筹</h3>
+          <p id="rebuyHint" class="rebuy-hint"></p>
+          <div class="rebuy-preview" aria-live="polite">
+            <span>当前筹码<strong id="rebuyBefore"></strong></span>
+            <span aria-hidden="true">→</span>
+            <span><span id="rebuyAfterLabel">补筹后</span><strong id="rebuyAfter"></strong></span>
+          </div>
+          <p id="rebuyCount" class="rebuy-count"></p>
+          <button id="btnRebuyConfirm" class="btn gold block" type="button">确认补筹</button>
           <button id="btnRebuyClose" class="btn dark block" type="button">关闭</button>
         </div>
       </div>
@@ -2164,14 +2252,19 @@ window.QUICK_CHATS = QUICK_CHATS;
     '#EF6C00', '#00838F', '#4527A0', '#558B2F',
     '#AD1457', '#37474F', '#5D4037', '#00695C',
   ];
-  const PROP_OPTIONS = [
-    { id: 'egg', emoji: '🥚', label: '🥚 臭鸡蛋', color: '#F4D03F' },
-    { id: 'tomato', emoji: '🍅', label: '🍅 番茄', color: '#E53935' },
-    { id: 'flower', emoji: '🌸', label: '🌸 鲜花', color: '#EC407A' },
-    { id: 'clap', emoji: '👏', label: '👏 鼓掌', color: '#FFB74D' },
-    { id: 'beer', emoji: '🍺', label: '🍺 干杯', color: '#FFCA28' },
-    { id: 'brick', emoji: '🧱', label: '🧱 板砖', color: '#8D6E63' },
-  ];
+  const PROP_GROUPS = {
+    捧场: [
+      { id: 'flower', emoji: '🌸', label: '鲜花', color: '#EC407A' },
+      { id: 'clap', emoji: '👏', label: '鼓掌', color: '#FFB74D' },
+      { id: 'beer', emoji: '🍺', label: '干杯', color: '#FFCA28' },
+    ],
+    调侃: [
+      { id: 'egg', emoji: '🥚', label: '臭鸡蛋', color: '#F4D03F' },
+      { id: 'tomato', emoji: '🍅', label: '番茄', color: '#E53935' },
+      { id: 'brick', emoji: '🧱', label: '板砖', color: '#8D6E63' },
+    ],
+  };
+  const PROP_OPTIONS = Object.values(PROP_GROUPS).flat();
   /** 竖屏：座位略向内收，避免顶部玩家被椭圆裁切 */
   const SEAT_LAYOUT_PORTRAIT = [
     { left: 50, top: 80 },
@@ -2183,12 +2276,12 @@ window.QUICK_CHATS = QUICK_CHATS;
   ];
   /** 横屏：左右拉开，上下留边 */
   const SEAT_LAYOUT_LANDSCAPE = [
-    { left: 50, top: 84 },
-    { left: 10, top: 58 },
+    { left: 50, top: 82 },
+    { left: 10, top: 76 },
     { left: 16, top: 24 },
-    { left: 50, top: 12 },
+    { left: 50, top: 18 },
     { left: 84, top: 24 },
-    { left: 90, top: 58 },
+    { left: 90, top: 76 },
   ];
 
   function isLandscape() {
@@ -2350,11 +2443,6 @@ window.QUICK_CHATS = QUICK_CHATS;
   function sfx() { return window.Sfx || null; }
   function voice() { return window.Voice || null; }
 
-  const PROP_LABEL = {
-    egg: '臭鸡蛋', tomato: '番茄', flower: '鲜花',
-    clap: '鼓掌', beer: '干杯', brick: '板砖',
-  };
-
   function savePrefs() {
     localStorage.setItem('pok_nickname', $('nick').value.trim());
     localStorage.setItem('pok_lastRoom', $('roomCode').value.trim());
@@ -2368,6 +2456,10 @@ window.QUICK_CHATS = QUICK_CHATS;
 
   function setConnected(on) {
     state.connected = on;
+    if (!on) {
+      closeRebuyModal();
+      hidePropPop();
+    }
     const b = $('connBadge');
     b.textContent = on ? '已连接' : '未连接';
     b.className = `badge ${on ? 'on' : 'off'}`;
@@ -2549,7 +2641,7 @@ window.QUICK_CHATS = QUICK_CHATS;
         sfx()?.prop(data.prop);
         voice()?.prop(
           data.fromName || '',
-          PROP_LABEL[data.prop] || data.prop,
+          PROP_OPTIONS.find((p) => p.id === data.prop)?.label || data.prop,
           data.toName || '',
         );
         queueProp(data);
@@ -2694,6 +2786,7 @@ window.QUICK_CHATS = QUICK_CHATS;
     hideChatPop();
     hide($('rankPanel'));
     closeRebuyModal();
+    hidePropPop();
     state.showChat = false;
     state.showRank = false;
     window.VoiceChat?.stop();
@@ -2794,7 +2887,7 @@ window.QUICK_CHATS = QUICK_CHATS;
     // 更新座位上的倒计时环数字（不整桌重绘，只改环）
     document.querySelectorAll('[data-cd-seat]').forEach((el) => {
       const seat = Number(el.dataset.cdSeat);
-      if (state.room.currentSeat === seat && cd.active) {
+      if (state.room.currentSeat === seat && seat !== state.room.yourSeat && cd.active) {
         el.style.setProperty('--p', String(cd.progress));
         el.classList.toggle('urgent', cd.sec <= 5);
         el.querySelector('span').textContent = String(cd.sec);
@@ -2862,6 +2955,9 @@ window.QUICK_CHATS = QUICK_CHATS;
       const folded = s.folded ? ' folded' : '';
       const color = AVATAR_COLORS[(s.avatarId || 0) % 12];
       const src = avatarUrl(s.avatarUrl);
+      const interactive = room.yourSeat != null && room.yourSeat !== real && !room.isSpectator;
+      const avTag = interactive ? 'button' : 'span';
+      const avAttrs = interactive ? `type="button" aria-label="与${escapeHtml(s.name)}互动"` : '';
       const holes = (s.holeCards && s.holeCards.length)
         ? s.holeCards.map((c) => cardHtml(c, true)).join('')
         : (!s.folded && room.phase !== 'waiting' && room.phase !== 'hand_over'
@@ -2883,9 +2979,9 @@ window.QUICK_CHATS = QUICK_CHATS;
           ${bubble}
           ${cdEl}
           <div class="av-wrap">
-            <div class="av" style="background:${color}">${src ? `<img src="${src}" alt="">` : (s.avatarId + 1)}
+            <${avTag} class="av" ${avAttrs} style="background:${color}">${src ? `<img src="${src}" alt="">` : (s.avatarId + 1)}
               ${s.isDealer ? '<span class="badge-s">D</span>' : ''}
-            </div>
+            </${avTag}>
             ${micDot}
           </div>
           <div class="name">${escapeHtml(displayName(s))}</div>
@@ -2900,6 +2996,7 @@ window.QUICK_CHATS = QUICK_CHATS;
       </div>`;
     }
     $('seats').innerHTML = html;
+    if (state.propTarget) positionPropPop();
   }
 
   function escapeHtml(s) {
@@ -3030,6 +3127,7 @@ window.QUICK_CHATS = QUICK_CHATS;
 
   function showResult(result) {
     if (!result) return;
+    hidePropPop();
     $('resultBody').innerHTML = (result.winners || []).map((w) =>
       `<div class="winner"><span>${escapeHtml(w.name)} +${w.amount}</span><span class="muted">${escapeHtml(w.handRank || '')}</span></div>`
     ).join('') || '<div class="muted">无结果</div>';
@@ -3046,7 +3144,7 @@ window.QUICK_CHATS = QUICK_CHATS;
     const ev = state.propQueue.shift();
     if (!ev || !state.room) return;
     state.propPlaying = true;
-    const meta = PROP_OPTIONS.find((p) => p.id === ev.prop) || PROP_OPTIONS[0];
+    const meta = PROP_OPTIONS.find((p) => p.id === ev.prop) || PROP_GROUPS.调侃[0];
     const from = seatVisualPos(ev.fromSeat, state.room.yourSeat, state.room.settings.maxSeats);
     const to = seatVisualPos(ev.toSeat, state.room.yourSeat, state.room.settings.maxSeats);
     const flight = $('flight');
@@ -3141,64 +3239,94 @@ window.QUICK_CHATS = QUICK_CHATS;
     btn.title = on ? '开麦中（点按闭麦）' : '闭麦（点按开麦）';
   }
 
-  /** 顶栏补筹按钮：只改 disabled，不增删 DOM，避免顶栏错位 */
-  function updateRebuyButton() {
-    const btn = $('btnRebuy');
-    if (!btn) return;
+  let rebuyLock = false;
+
+  function rebuyInfo() {
     const room = state.room;
-    const seated = !!(room && room.yourSeat != null && !room.isSpectator);
-    const used = room?.yourRebuyCount || 0;
-    const max = room?.maxRebuys || 10;
-    const maxed = seated && used >= max;
-    const chips = myChips();
-    btn.disabled = !seated;
-    if (!seated) btn.title = '入座后可补筹';
-    else if (maxed && chips === 0) btn.title = '已满，将开新一局';
-    else if (maxed) btn.title = `补筹已满 ${used}/${max}`;
-    else btn.title = `补筹 +100（${used}/${max}）`;
+    if (!room || room.yourSeat == null || room.isSpectator) return null;
+    const me = room.seats.find((s) => s.seat === room.yourSeat);
+    if (!me) return null;
+    const initial = room.settings.startingChips;
+    const amount = Math.max(1, Math.floor(initial / 2));
+    const used = room.yourRebuyCount || 0;
+    const max = room.maxRebuys || 10;
+    const maxed = used >= max;
+    // 次数耗尽且已破产，只能在局间确认重置。局中全下不可提前开新局。
+    const reset = maxed && me.chips === 0 && (room.isWaiting || room.sessionEnded);
+    return { initial, amount, chips: me.chips, used, max, maxed, reset };
   }
 
-  function myChips() {
-    const room = state.room;
-    if (!room || room.yourSeat == null) return null;
-    const me = room.seats.find((s) => s.seat === room.yourSeat);
-    return me ? me.chips : null;
+  function updateRebuyButton() {
+    const btn = $('btnRebuy');
+    const info = rebuyInfo();
+    btn.disabled = !info;
+    if (!info) btn.title = '入座后可补筹';
+    else if (info.reset) btn.title = '补筹已满，可开新一局';
+    else if (info.maxed) btn.title = `补筹已满 ${info.used}/${info.max}`;
+    else btn.title = `补筹 +${info.amount}（${info.used}/${info.max}）`;
+    btn.setAttribute('aria-label', btn.title);
+    if (!$('rebuyModal').classList.contains('hidden')) {
+      // 余额随牌局变化实时更新。操作变成重置时必须重新打开，避免误触。
+      if (!info || $('btnRebuyConfirm').dataset.reset !== String(info.reset)) closeRebuyModal();
+      else renderRebuy(info);
+    }
+  }
+
+  function renderRebuy({ initial, amount, chips, used, max, maxed, reset }) {
+    $('rebuyTitle').textContent = reset ? '开新一局' : '补筹';
+    $('rebuyHint').textContent = reset
+      ? '补筹次数已满，开新一局将重置全桌筹码和补筹次数。'
+      : maxed ? '本局补筹次数已用完。'
+        : `起始筹码 ${initial}，每次补一半${initial % 2 ? '（向下取整）' : ''}`;
+    $('rebuyBefore').textContent = chips;
+    $('rebuyAfterLabel').textContent = reset ? '新局筹码' : '补筹后';
+    $('rebuyAfter').textContent = reset ? initial : maxed ? '—' : chips + amount;
+    $('rebuyCount').textContent = `已补 ${used}/${max} 次 · 剩余 ${Math.max(0, max - used)} 次`;
+    const confirm = $('btnRebuyConfirm');
+    confirm.dataset.reset = String(reset);
+    confirm.textContent = reset ? '确认全桌开新一局' : maxed ? '已达上限' : `确认补筹 +${amount}`;
+    confirm.disabled = rebuyLock || (maxed && !reset);
   }
 
   function openRebuyModal() {
-    if (!$('btnRebuy') || $('btnRebuy').disabled) {
-      toast('入座后才能补筹');
-      return;
-    }
-    const room = state.room;
-    const chips = myChips();
-    const used = room?.yourRebuyCount || 0;
-    const max = room?.maxRebuys || 10;
-    const maxed = used >= max;
-    const confirmBtn = $('btnRebuyConfirm');
-    if (maxed && chips === 0) {
-      $('rebuyHint').textContent = '补筹次数已满，确认后将强制开新一局';
-      if (confirmBtn) confirmBtn.textContent = '开新一局（补筹已满）';
-    } else if (maxed) {
-      $('rebuyHint').textContent = `补筹已达上限 ${used}/${max}`;
-      if (confirmBtn) {
-        confirmBtn.textContent = '已达上限';
-        confirmBtn.disabled = true;
-      }
-    } else {
-      $('rebuyHint').textContent = chips == null
-        ? `当前筹码 — · 本会话 ${used}/${max}`
-        : `当前筹码 ${chips} · 本会话 ${used}/${max}`;
-      if (confirmBtn) {
-        confirmBtn.textContent = '确认补筹 +100';
-        confirmBtn.disabled = false;
-      }
-    }
+    const info = rebuyInfo();
+    if (!info) return toast('入座后才能补筹');
+    if (!state.connected) return toast('正在重连，请稍后再试');
+    renderRebuy(info);
     show($('rebuyModal'));
   }
 
   function closeRebuyModal() {
     hide($('rebuyModal'));
+  }
+
+  function hidePropPop() {
+    hide($('propPop'));
+    hide($('propMask'));
+    state.propTarget = null;
+  }
+
+  function positionPropPop() {
+    const target = state.propTarget;
+    const room = state.room;
+    if (!target || !room || room.yourSeat == null || room.isSpectator ||
+        room.yourSeat === target.seat ||
+        !room.seats.some((s) => s.seat === target.seat && s.id === target.id)) {
+      return hidePropPop();
+    }
+    const anchor = $('seats').querySelector(`[data-seat="${target.seat}"] .av`);
+    if (!anchor) return hidePropPop();
+    const rect = anchor.getBoundingClientRect();
+    const pop = $('propPop');
+    const { width, height } = pop.getBoundingClientRect();
+    const center = rect.left + rect.width / 2;
+    const left = Math.max(8, Math.min(center - width / 2, window.innerWidth - width - 8));
+    const below = rect.top < height + 20 && window.innerHeight - rect.bottom > rect.top;
+    const top = below ? rect.bottom + 12 : rect.top - height - 12;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+    pop.classList.toggle('below', below);
+    $('propArrow').style.left = `${Math.max(16, Math.min(width - 16, center - left))}px`;
   }
 
   function openBotPicker() {
@@ -3247,8 +3375,10 @@ window.QUICK_CHATS = QUICK_CHATS;
         || '点按试听；小米/华为/QQ 浏览器会自动用网络语音';
       setTimeout(() => toast(hint), 80);
     };
-    $('propGrid').innerHTML = PROP_OPTIONS.map((p) =>
-      `<div class="prop-item" data-id="${p.id}"><span class="pe">${p.emoji}</span>${PROP_LABEL[p.id]}</div>`
+    $('propGrid').innerHTML = Object.entries(PROP_GROUPS).map(([group, items]) =>
+      `<span class="prop-group">${group}</span>` + items.map((p) =>
+        `<button class="prop-item" type="button" data-id="${p.id}"><span class="pe" aria-hidden="true">${p.emoji}</span>${p.label}</button>`
+      ).join('')
     ).join('');
 
     $('btnAdvanced').onclick = () => $('advanced').classList.toggle('hidden');
@@ -3340,7 +3470,6 @@ window.QUICK_CHATS = QUICK_CHATS;
     };
     $('btnStart').onclick = () => { sfx()?.click(); send({ type: 'start_game' }); };
     $('btnReady').onclick = () => { sfx()?.click(); send({ type: 'ready' }); };
-    let rebuyLock = false;
     $('btnRebuy').onclick = () => {
       sfx()?.click();
       openRebuyModal();
@@ -3350,23 +3479,20 @@ window.QUICK_CHATS = QUICK_CHATS;
       if (e.target === $('rebuyModal')) closeRebuyModal();
     };
     $('btnRebuyConfirm').onclick = () => {
-      if (rebuyLock || $('btnRebuy').disabled || $('btnRebuyConfirm').disabled) return;
+      const info = rebuyInfo();
+      const btn = $('btnRebuyConfirm');
+      if (rebuyLock || !info || btn.disabled || btn.dataset.reset !== String(info.reset)) return;
+      if (state.ws?.readyState !== WebSocket.OPEN) return toast('正在重连，请稍后再试');
       sfx()?.click();
       rebuyLock = true;
-      const btn = $('btnRebuyConfirm');
       btn.disabled = true;
-      const chips = myChips();
-      const room = state.room;
-      const maxedBroke = !!room
-        && (room.yourRebuyCount || 0) >= (room.maxRebuys || 10)
-        && chips === 0;
       send({ type: 'broke_bonus' });
-      toast(maxedBroke ? '补筹已满，正在开新一局…' : '已申请补筹 +100');
+      toast(info.reset ? '正在开新一局…' : `已申请补筹 +${info.amount}`);
       closeRebuyModal();
       // 不整桌重绘，等 room_state；短暂锁避免连点卡顿
       setTimeout(() => {
         rebuyLock = false;
-        btn.disabled = false;
+        updateRebuyButton();
       }, 900);
     };
 
@@ -3396,42 +3522,6 @@ window.QUICK_CHATS = QUICK_CHATS;
       if (act === 'raise') send({ type: 'action', action: 'raise', amount: state.raiseTo });
       else send({ type: 'action', action: act });
     };
-
-    function hidePropPop() {
-      hide($('propPop'));
-      hide($('propMask'));
-      state.propTarget = null;
-    }
-
-    function showPropPop(seat, name, anchorEl) {
-      state.propTarget = seat;
-      $('propTitle').textContent = name || '互动';
-      const pop = $('propPop');
-      const mask = $('propMask');
-      show(mask);
-      show(pop);
-
-      // 锚点：座位头像中心
-      const rect = (anchorEl.querySelector('.av') || anchorEl).getBoundingClientRect();
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top;
-      const popW = 168;
-      const popH = 150;
-      let left = cx;
-      let top = cy - 8;
-      let below = false;
-
-      // 靠近顶部则向下展开
-      if (top - popH < 8) {
-        below = true;
-        top = rect.bottom + 4;
-      }
-      left = Math.max(popW / 2 + 8, Math.min(window.innerWidth - popW / 2 - 8, left));
-
-      pop.classList.toggle('below', below);
-      pop.style.left = `${left}px`;
-      pop.style.top = `${top}px`;
-    }
 
     // 聊天：底部窄条开关
     $('btnChat').onclick = () => {
@@ -3482,19 +3572,25 @@ window.QUICK_CHATS = QUICK_CHATS;
       }
       const seatEl = e.target.closest('.seat[data-seat]');
       if (!seatEl || !state.room) return;
+      if (state.room.isSpectator || state.room.yourSeat == null) return toast('入座后才能使用道具');
+      if (!state.connected) return toast('正在重连，请稍后再试');
       const seat = Number(seatEl.dataset.seat);
       if (seat === state.room.yourSeat) return;
       const target = state.room.seats.find((s) => s.seat === seat);
       if (!target) return;
       sfx()?.click();
-      showPropPop(seat, target.name, seatEl);
+      state.propTarget = { seat, id: target.id };
+      $('propTitle').textContent = `与 ${target.name} 互动`;
+      show($('propMask'));
+      show($('propPop'));
+      positionPropPop();
     };
     $('propMask').onclick = () => hidePropPop();
     $('propGrid').onclick = (e) => {
       const item = e.target.closest('.prop-item');
       if (!item || state.propTarget == null) return;
       sfx()?.click();
-      send({ type: 'throw_prop', toSeat: state.propTarget, prop: item.dataset.id });
+      send({ type: 'throw_prop', toSeat: state.propTarget.seat, prop: item.dataset.id });
       hidePropPop();
     };
     $('btnCloseResult').onclick = () => { sfx()?.click(); hide($('modalResult')); };

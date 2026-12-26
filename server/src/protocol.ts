@@ -277,7 +277,7 @@ export type ClientMessage =
     }
   | { type: 'chat'; text: string; voice?: ChatVoice }
   | { type: 'throw_prop'; toSeat: number; prop: PropType }
-  /** 补筹：入座后随时 +100（娱乐用，无真实支付） */
+  /** 补筹：入座后按本桌起始筹码的一半补充，服务端向下取整（娱乐用，无真实支付） */
   | { type: 'broke_bonus' }
   | { type: 'ping' };
 

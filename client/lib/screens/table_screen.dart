@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../audio/sfx.dart';
 import '../audio/voice.dart';
 import '../audio/voice_room.dart';
+import '../config.dart';
 import '../chat/bot_names.dart';
 import '../chat/quick_chats.dart';
 import '../models/game_models.dart';
@@ -16,6 +17,10 @@ import '../widgets/action_bar.dart';
 import '../widgets/countdown_ring.dart';
 import '../widgets/connection_control.dart';
 import '../widgets/table_felt.dart';
+import '../widgets/hand_history_sheet.dart';
+import '../widgets/player_interaction_sheet.dart';
+import '../widgets/rebuy_sheet.dart';
+import '../widgets/table_tools.dart';
 import '../widgets/player_avatar.dart';
 import '../widgets/playing_card.dart';
 import '../widgets/prop_flight.dart';
@@ -35,6 +40,11 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
   final _chatScroll = ScrollController();
   bool _showChat = false;
   bool _showRank = false;
+  bool _showTools = false;
+  final _history = HandHistory();
+  final _prefs = LocalPrefs.instance;
+  final _wasSpeaking = Voice.instance.enabled;
+  final _wasPlaying = Sfx.instance.enabled;
   PropEvent? _flying;
   int? _lastHandNumber;
   int? _lastCurrentSeat;
@@ -72,6 +82,10 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     VoiceRoom.instance.bind(widget.client);
     widget.client.addListener(_onUpdate);
     final room = widget.client.room;
+    _history.observe(room, widget.client.lastHandResult,
+        online: widget.client.roomReady);
+    Voice.instance.enabled = _wasSpeaking && _prefs.announceActions;
+    Sfx.instance.enabled = _wasPlaying && _prefs.tableSounds;
     _lastHandNumber = room?.handNumber;
     _lastCurrentSeat = room?.currentSeat;
     _lastChatId = widget.client.liveChat.lastOrNull?.id;
@@ -112,6 +126,8 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
   void _onUpdate() {
     if (!mounted || _leaving) return;
 
+    _history.observe(widget.client.room, widget.client.lastHandResult,
+        online: widget.client.roomReady);
     if (widget.client.kickMessage != null) {
       final msg = widget.client.kickMessage!;
       widget.client.clearKick();
@@ -121,6 +137,8 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     }
 
     if (widget.client.lastError != null) {
+      _sentReady = null;
+      _pendingRebuy = null;
       _actionErrorEpoch++;
       _notify(widget.client.lastError!);
       widget.client.clearError();
@@ -147,20 +165,22 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     if (widget.client.lastProp != null) {
       final p = widget.client.lastProp!;
       widget.client.clearProp();
-      Sfx.instance.prop(p.prop);
-      // 稍晚再播 TTS，避免与道具音效抢播放器/被截断
-      Future<void>.delayed(const Duration(milliseconds: 480), () {
-        if (mounted && !_leaving) {
-          Voice.instance.prop(p.fromName, p.label, to: p.toName);
-        }
-      });
-      if (!MediaQuery.disableAnimationsOf(context)) _flying = p;
+      if (_prefs.showProps) {
+        Sfx.instance.prop(p.prop);
+        // 稍晚再播 TTS，避免与道具音效抢播放器/被截断
+        Future<void>.delayed(const Duration(milliseconds: 480), () {
+          if (mounted && !_leaving && _prefs.showProps) {
+            Voice.instance.prop(p.fromName, p.label, to: p.toName);
+          }
+        });
+        if (!MediaQuery.disableAnimationsOf(context)) _flying = p;
+      }
     }
 
     if (widget.client.lastVoiceChunk != null) {
       final v = widget.client.lastVoiceChunk!;
       widget.client.clearVoiceChunk();
-      if (v.seat != widget.client.room?.yourSeat) {
+      if (_prefs.playVoiceChat && v.seat != widget.client.room?.yourSeat) {
         unawaited(VoiceRoom.instance.playChunk(v.data, v.mime));
       }
       return;
@@ -172,7 +192,10 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
       return;
     }
 
+    _rebuyUpdate(room);
+    _scheduleReady(room);
     if (!widget.client.roomReady) {
+      _showTools = false;
       _showChat = _showRank = false;
       _propMenuSeat = null;
       if (VoiceRoom.instance.micOn && !_micBusy) unawaited(_toggleMic());
@@ -210,7 +233,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
         room.legalActions != null) {
       if (_showChat) FocusManager.instance.primaryFocus?.unfocus();
       _propMenuSeat = null;
-      _showChat = _showRank = false;
+      _showTools = _showChat = _showRank = false;
       Sfx.instance.yourTurn();
       Voice.instance.yourTurn();
       HapticFeedback.mediumImpact();
@@ -401,7 +424,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                       ],
                       const SizedBox(height: 8),
                       Text(
-                        '补筹 ${r.yourRebuyCount}/${r.maxRebuys} · 继续需筹码>0 或补筹',
+                        '已补 ${r.yourRebuyCount}/${r.maxRebuys} 次 · 每次 +${r.rebuyAmount}',
                         style: TextStyle(
                           color: const Color(0xFF9BB59A),
                           fontSize: 11,
@@ -413,6 +436,12 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
               ),
               actionsAlignment: MainAxisAlignment.spaceBetween,
               actions: [
+                if (canVote &&
+                    _myChips(r) == 0 &&
+                    r.yourRebuyCount < r.maxRebuys)
+                  FilledButton(
+                      onPressed: () => _showPayQrDialog(r),
+                      child: Text('补筹 +${r.rebuyAmount}')),
                 if (canVote)
                   TextButton(
                     onPressed: () {
@@ -475,6 +504,11 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     unawaited(VoiceRoom.instance.stop());
     WidgetsBinding.instance.removeObserver(this);
     widget.client.removeListener(_onUpdate);
+    _history.dispose();
+    _readyTimer?.cancel();
+    _rebuyTimer?.cancel();
+    Voice.instance.enabled = _wasSpeaking;
+    Sfx.instance.enabled = _wasPlaying;
     _noticeTimer?.cancel();
     for (final timer in _bubbleTimers.values) {
       timer.cancel();
@@ -514,6 +548,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             '【比牌】\n'
             '从自己的两张底牌和公共牌中选最好的五张。金边标记当前最佳组合。'
             '从大到小依次为同花顺、四条、葫芦、同花、顺子、三条、两对、一对、高牌。\n\n'
+            '【补筹】每次增加本桌初始筹码的一半，奇数向下取整。弃牌或全下后补筹不改变本手状态。\n\n'
             '【断线】\n'
             '掉线后点顶部重连，原倒计时继续。轮到你时已经离线则有 8 秒。'
             '超时会自动过牌，不能过牌时自动弃牌。',
@@ -559,120 +594,12 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     });
   }
 
-  Widget _propPopover(RoomState room) {
-    final s = _propMenuSeat;
-    if (s == null) return const SizedBox.shrink();
-    final your = room.yourSeat ?? 0;
-    final align = seatAlignment(s.seat, your, room.maxSeats);
-    // 上方座位：气泡开在下方；其余开在上方
-    final openBelow = align.y < -0.2;
-
-    const emojis = {
-      'egg': '🥚',
-      'tomato': '🍅',
-      'flower': '🌸',
-      'clap': '👏',
-      'beer': '🍺',
-      'brick': '🧱',
-    };
-
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => setState(() => _propMenuSeat = null),
-            child: const ColoredBox(color: Color(0x22000000)),
-          ),
-        ),
-        Align(
-          alignment: align,
-          child: Transform.translate(
-            offset: Offset(0, openBelow ? 56 : -58),
-            child: Material(
-              color: const Color(0xF512221A),
-              elevation: 8,
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                width: 168,
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0x8CC9A227)),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _displayName(s),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: const Color(0xFFC9A227),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final p in propOptions)
-                          SizedBox(
-                            width: 46,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () {
-                                Sfx.instance.click();
-                                widget.client.throwProp(s.seat, p.$1);
-                                setState(() => _propMenuSeat = null);
-                              },
-                              child: Container(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1A2E24),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                      color: const Color(0x47C9A227)),
-                                ),
-                                child: Column(
-                                  children: [
-                                    Text(emojis[p.$1] ?? '✨',
-                                        style: const TextStyle(fontSize: 18)),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      p.$2,
-                                      style: TextStyle(
-                                        color: const Color(0xFFE8D5A3),
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   Future<void> _requestLeave() async {
     if (_leaving) return;
-    if (_showChat || _showRank || _propMenuSeat != null) {
+    if (_showTools || _showChat || _showRank || _propMenuSeat != null) {
       setState(() {
         _showChat = false;
-        _showRank = false;
+        _showRank = _showTools = false;
         _propMenuSeat = null;
       });
       return;
@@ -767,6 +694,12 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             style:
                 TextButton.styleFrom(foregroundColor: const Color(0xFFFFDD80)),
           )
+        else if (!myTurn && _history.entries.isNotEmpty)
+          IconButton(
+              tooltip: '牌局回顾',
+              onPressed: _openHistory,
+              icon: const Icon(Icons.history_rounded,
+                  color: Color(0xFFB7D2C0), size: 21))
         else if (active.isNotEmpty)
           Flexible(
               child: Text('${active.join('、')} 开麦',
@@ -849,7 +782,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                     ignoring: !online,
                     child: TableFelt(
                         room: room,
-                        hand: _strength,
+                        hand: _prefs.showStrength ? _strength : null,
                         result: _result,
                         bubbles: _bubbles,
                         seatBuilder: (s) => _seatChip(s, room)),
@@ -865,7 +798,12 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                         if (mounted) setState(() => _flying = null);
                       },
                     ),
-                  if (_propMenuSeat != null && online) _propPopover(room),
+                  if (_propMenuSeat != null && online)
+                    PlayerInteractionSheet(
+                        key: ValueKey(_propMenuSeat!.id),
+                        client: widget.client,
+                        target: _propMenuSeat!,
+                        onClose: () => setState(() => _propMenuSeat = null)),
                 ])),
                 if (!online)
                   _recovery()
@@ -912,6 +850,26 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                 )),
               if (_showRank) _rankPanel(room),
               if (_showChat && online) _chatPopover(keyboard),
+              if (_showTools)
+                Positioned.fill(
+                    child: TableTools(
+                  room: room,
+                  onClose: _closeTools,
+                  onRules: () {
+                    _closeTools();
+                    _showRulesDialog();
+                  },
+                  onHistory: _openHistory,
+                  onInvite: () => _invite(room),
+                  autoReady: _autoReady,
+                  onAutoReady: (value) => setState(() {
+                    _autoReady = value;
+                    _scheduleReady(room);
+                  }),
+                  onChange: () => setState(() {
+                    if (!_prefs.showProps) _flying = null;
+                  }),
+                )),
               if (_notice != null)
                 Positioned(
                   top: 52,
@@ -948,129 +906,179 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     return -1;
   }
 
-  bool _rebuyBusy = false;
+  void _closeTools() => setState(() => _showTools = false);
 
-  Future<void> _showPayQrDialog(RoomState room) async {
-    if (room.yourSeat == null || room.isSpectator) {
-      if (!mounted) return;
-      _notify('入座后才能补筹');
-      return;
-    }
-    final chips = _myChips(room);
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A2E24),
-        title: Text(
-          '补筹',
-          style: TextStyle(
-            color: const Color(0xFFC9A227),
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '随时可补 · 每次 +100 筹码',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                chips >= 0 ? '当前筹码 $chips' : '当前筹码 —',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: const Color(0xFFE8D5A3),
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                chips == 0 && room.yourRebuyCount >= room.maxRebuys
-                    ? '补筹次数已满，确认后将强制开新一局'
-                    : '本会话补筹 ${room.yourRebuyCount}/${room.maxRebuys} 次',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: const Color(0xFF9BB59A),
-                  fontSize: 12,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '扫码支付（展示收款码，无真实支付校验）',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: const Color(0xFF90A4AE),
-                  fontSize: 11,
-                ),
-              ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(10),
-                child: Image.asset(
-                  'assets/images/pay_qr.jpg',
-                  fit: BoxFit.contain,
-                  width: 168,
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('关闭', style: TextStyle(color: Colors.white70)),
-          ),
-          TextButton(
-            onPressed: _rebuyBusy ||
-                    (room.yourRebuyCount >= room.maxRebuys && chips > 0)
-                ? null
-                : () {
-                    Navigator.pop(ctx);
-                    _claimRebuy(
-                      forceNewGame:
-                          chips == 0 && room.yourRebuyCount >= room.maxRebuys,
-                    );
-                  },
-            child: Text(
-              chips == 0 && room.yourRebuyCount >= room.maxRebuys
-                  ? '开新一局（补筹已满）'
-                  : room.yourRebuyCount >= room.maxRebuys
-                      ? '已达上限'
-                      : '确认补筹 +100',
-              style: TextStyle(
-                color: const Color(0xFFC9A227),
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+  void _openHistory() {
+    setState(() {
+      _showTools = _showChat = _showRank = false;
+      _propMenuSeat = null;
+    });
+    showHandHistorySheet(context, _history);
   }
 
-  void _claimRebuy({bool forceNewGame = false}) {
-    if (_rebuyBusy) return;
-    _rebuyBusy = true;
+  Future<void> _invite(RoomState room) async {
+    _closeTools();
+    final invite =
+        '来 POK 一起打牌！房间号 ${room.roomCode}，盲注 ${room.smallBlind}/${room.bigBlind}，'
+        '初始 ${room.settings.startingChips} 筹码。打开 App 或 http://$kDefaultServerHost/ 输入房号加入或观战。';
+    try {
+      await Clipboard.setData(ClipboardData(text: invite));
+      _notify('邀请信息已复制，粘贴给好友即可');
+    } catch (_) {
+      _notify('复制失败，房间号 ${room.roomCode}');
+    }
+  }
+
+  bool _rebuyBusy = false;
+  bool _rebuySheetOpen = false;
+  Timer? _rebuyTimer;
+  int? _pendingRebuy;
+  Future<void> _showPayQrDialog(RoomState room) async {
+    if (_rebuyBusy ||
+        _rebuySheetOpen ||
+        _leaving ||
+        !widget.client.roomReady ||
+        room.yourSeat == null ||
+        room.isSpectator) {
+      return;
+    }
+    _rebuySheetOpen = true;
+    final selected = await showModalBottomSheet<RoomState>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        backgroundColor: const Color(0xFF0E2A22),
+        shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        builder: (_) => RebuySheet(client: widget.client, initial: room));
+    _rebuySheetOpen = false;
+    if (selected == null || !mounted || _leaving || !widget.client.roomReady) {
+      return;
+    }
+    final current = widget.client.room;
+    if (current == null ||
+        current.roomCode != selected.roomCode ||
+        current.yourSeat != selected.yourSeat ||
+        current.yourRebuyCount != selected.yourRebuyCount ||
+        current.rebuyAmount != selected.rebuyAmount ||
+        current.isSpectator ||
+        _myChips(current) != _myChips(selected)) {
+      _notify('筹码或座位已变化，请重新确认');
+      return;
+    }
+    final reset = current.yourRebuyCount >= current.maxRebuys;
+    if (reset &&
+        (_myChips(current) != 0 ||
+            (!current.isWaiting && !current.sessionEnded))) {
+      return;
+    }
+    setState(() {
+      _rebuyBusy = true;
+      _pendingRebuy = reset ? null : current.yourRebuyCount;
+    });
+    _rebuyTimer?.cancel();
+    _rebuyTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      if (_pendingRebuy != null) _notify('补筹结果尚未同步，请先核对余额');
+      setState(() {
+        _pendingRebuy = null;
+        _rebuyBusy = false;
+      });
+    });
     Sfx.instance.click();
     widget.client.claimBrokeBonus();
-    _notify(forceNewGame ? '补筹已满，正在开新一局…' : '已申请补筹 +100');
-    Future<void>.delayed(const Duration(milliseconds: 900), () {
-      _rebuyBusy = false;
+  }
+
+  void _rebuyUpdate(RoomState room) {
+    if (!_rebuyBusy) return;
+    final expected = _pendingRebuy;
+    final added = expected != null && room.yourRebuyCount > expected;
+    if (!widget.client.roomReady ||
+        added ||
+        (expected == null && room.yourRebuyCount == 0)) {
+      _rebuyTimer?.cancel();
+      _pendingRebuy = null;
+      if (added) _notify('补筹成功 +${room.rebuyAmount} · 当前 ${_myChips(room)}');
+      _rebuyTimer = Timer(const Duration(milliseconds: 850), () {
+        if (mounted) setState(() => _rebuyBusy = false);
+      });
+    }
+  }
+
+  bool _autoReady = false;
+  Timer? _readyTimer;
+  int? _readyHand;
+  int? _sentReady;
+  bool _canReady(RoomState r) =>
+      widget.client.roomReady &&
+      !r.sessionEnded &&
+      r.awaitingReady &&
+      r.phase == 'hand_over' &&
+      !r.isSpectator &&
+      r.yourSeat != null &&
+      !r.youReady &&
+      _myChips(r) > 0;
+  void _sendReady(RoomState r) {
+    if (!_canReady(r) ||
+        _sentReady == r.handNumber ||
+        !identical(r, widget.client.room)) {
+      return;
+    }
+    _readyTimer?.cancel();
+    _readyTimer = null;
+    setState(() => _sentReady = r.handNumber);
+    widget.client.ready();
+  }
+
+  void _scheduleReady(RoomState room) {
+    if (!room.awaitingReady || room.handNumber != _sentReady) _sentReady = null;
+    if (room.sessionEnded ||
+        !widget.client.roomReady ||
+        room.isSpectator ||
+        (room.phase == 'waiting' && (_lastHandNumber ?? 0) > 0)) {
+      _autoReady = false;
+    }
+    if (!_autoReady ||
+        !_canReady(room) ||
+        _sentReady == room.handNumber ||
+        _leaving) {
+      _readyTimer?.cancel();
+      _readyTimer = null;
+      _readyHand = null;
+      return;
+    }
+    if (_readyHand == room.handNumber && _readyTimer != null) return;
+    _readyTimer?.cancel();
+    _readyHand = room.handNumber;
+    _readyTimer = Timer(const Duration(seconds: 4), () {
+      _readyTimer = null;
+      if (!mounted || _leaving || !_autoReady) return;
+      final current = widget.client.room;
+      if (current == null ||
+          !_canReady(current) ||
+          current.handNumber != _readyHand ||
+          current.yourSeat != room.yourSeat) {
+        return;
+      }
+      if (ModalRoute.isCurrentOf(context) != true ||
+          _showTools ||
+          _showRank ||
+          _showChat ||
+          _propMenuSeat != null ||
+          (WidgetsBinding.instance.lifecycleState != null &&
+              WidgetsBinding.instance.lifecycleState !=
+                  AppLifecycleState.resumed)) {
+        _scheduleReady(current);
+        return;
+      }
+      _sendReady(current);
     });
   }
 
   Widget _topBar(RoomState room) {
     final offline = !widget.client.roomReady;
-    final canRebuy = !offline && room.yourSeat != null && !room.isSpectator;
+    final canRebuy =
+        !offline && !_rebuyBusy && room.yourSeat != null && !room.isSpectator;
     final myChips = _myChips(room);
     final maxedBroke =
         canRebuy && myChips == 0 && room.yourRebuyCount >= room.maxRebuys;
@@ -1124,13 +1132,15 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
           ConnectionControl(client: widget.client, inRoom: true, compact: true),
           // 固定占位：始终渲染，仅改可用性，避免顶栏左右跳动
           IconButton(
-            tooltip: !canRebuy
-                ? '入座后可补筹'
-                : maxedBroke
-                    ? '已满，将开新一局'
-                    : room.yourRebuyCount >= room.maxRebuys
-                        ? '补筹已满 ${room.yourRebuyCount}/${room.maxRebuys}'
-                        : '补筹 +100（${room.yourRebuyCount}/${room.maxRebuys}）',
+            tooltip: _rebuyBusy
+                ? '正在同步补筹'
+                : !canRebuy
+                    ? '入座后可补筹'
+                    : maxedBroke
+                        ? '已满，将开新一局'
+                        : room.yourRebuyCount >= room.maxRebuys
+                            ? '补筹已满 ${room.yourRebuyCount}/${room.maxRebuys}'
+                            : '补筹 +${room.rebuyAmount}（${room.yourRebuyCount}/${room.maxRebuys}）',
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
@@ -1147,16 +1157,20 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             ),
           ),
           IconButton(
-            tooltip: '玩法规则',
+            tooltip: '牌桌工具',
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
             onPressed: () {
               Sfx.instance.click();
-              _showRulesDialog();
+              FocusManager.instance.primaryFocus?.unfocus();
+              setState(() {
+                _propMenuSeat = null;
+                _showChat = _showRank = false;
+                _showTools = true;
+              });
             },
-            icon:
-                const Icon(Icons.menu_book_outlined, color: Color(0xFFE8D5A3)),
+            icon: const Icon(Icons.grid_view_rounded, color: Color(0xFFE8D5A3)),
           ),
           IconButton(
             tooltip: '积分榜',
@@ -1336,6 +1350,14 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             style: TextStyle(color: const Color(0xFFE8D5A3)),
           ),
           if (betweenHands) ...[
+            if (_autoReady && _canReady(room) && _sentReady != room.handNumber)
+              TextButton(
+                  onPressed: () => setState(() {
+                        _autoReady = false;
+                        _scheduleReady(room);
+                      }),
+                  child: const Text('4 秒后自动准备 · 取消',
+                      style: TextStyle(color: Color(0xFFFFD881)))),
             const SizedBox(height: 8),
             Text(
               _result == null || _result!.winners.isEmpty
@@ -1355,11 +1377,15 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: room.youReady
+                onPressed: room.youReady || _sentReady == room.handNumber
                     ? null
                     : () {
                         Sfx.instance.click();
-                        widget.client.ready();
+                        if (_myChips(room) == 0) {
+                          _showPayQrDialog(room);
+                        } else {
+                          _sendReady(room);
+                        }
                       },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFC9A227),
@@ -1368,7 +1394,15 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 child: Text(
-                  room.youReady ? '已准备，等待其他人…' : '准备下一手',
+                  room.youReady
+                      ? '已准备，等待其他人…'
+                      : _sentReady == room.handNumber
+                          ? '正在准备…'
+                          : _myChips(room) == 0
+                              ? (room.yourRebuyCount >= room.maxRebuys
+                                  ? '补筹已满 · 查看详情'
+                                  : '补筹 +${room.rebuyAmount}')
+                              : '准备下一手',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
@@ -1421,6 +1455,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     final isYou = s.seat == room.yourSeat;
     final cards = s.holeCards;
     return GestureDetector(
+      onTap: !room.isSpectator && !isYou ? () => _onAvatarTap(s) : null,
       onLongPress: _isHost && s.isBot && room.isWaiting
           ? () async {
               unawaited(Sfx.instance.click());
@@ -1533,7 +1568,8 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                         key: ValueKey((room.handNumber, i)),
                         card:
                             cards != null && cards.length > i ? cards[i] : null,
-                        highlighted: isYou &&
+                        highlighted: _prefs.showStrength &&
+                            isYou &&
                             cards != null &&
                             cards.length > i &&
                             (_strength?.contains(cards[i]) ?? false),

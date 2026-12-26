@@ -10,6 +10,7 @@ class Peer extends EventEmitter {
   readyState: number = WebSocket.OPEN;
   states: RoomStatePayload[] = [];
   results = 0;
+  private expectedError?: RegExp;
 
   constructor(manager: RoomManager) {
     super();
@@ -20,11 +21,17 @@ class Peer extends EventEmitter {
     const msg: ServerMessage = JSON.parse(raw);
     if (msg.type === 'room_state') this.states.push(msg.state);
     if (msg.type === 'hand_result') this.results++;
-    if (msg.type === 'error') assert.fail(msg.message);
+    if (msg.type === 'error') {
+      if (!this.expectedError) assert.fail(msg.message);
+      assert.match(msg.message, this.expectedError);
+      this.expectedError = undefined;
+    }
   }
 
-  request(msg: ClientMessage) {
+  request(msg: ClientMessage, expectedError?: RegExp) {
+    this.expectedError = expectedError;
     this.emit('message', JSON.stringify(msg));
+    assert.equal(this.expectedError, undefined, '缺少预期的错误消息');
   }
 
   close() {
@@ -59,6 +66,73 @@ function setup(t: TestContext, options: CreateRoomOptions = {}) {
   }
   return { a, b, reconnect, tick: (ms: number) => t.mock.timers.tick(ms) };
 }
+
+test('默认房每次补 500，观战、连点及超过 10 次不入账', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const manager = new RoomManager();
+  const a = new Peer(manager);
+  const observer = new Peer(manager);
+  a.request({ type: 'create_room', name: 'A' });
+  observer.request({ type: 'spectate_room', name: 'B', roomCode: a.state.roomCode });
+  observer.request({ type: 'broke_bonus' }, /未入座/);
+  a.request({ type: 'broke_bonus' });
+  assert.equal(a.state.seats[0].chips, 1500);
+  a.request({ type: 'broke_bonus' }, /太快/);
+  for (let i = 2; i <= 10; i++) {
+    t.mock.timers.tick(800);
+    a.request({ type: 'broke_bonus' });
+    assert.equal(a.state.seats[0].chips, 1000 + i * 500);
+    assert.equal(a.state.yourRebuyCount, i);
+  }
+  t.mock.timers.tick(800);
+  a.request({ type: 'broke_bonus' }, /已达上限/);
+  assert.equal(observer.state.ranking[0].totalBuyIn, 6000);
+  assert.equal(observer.state.ranking[0].net, 0);
+  assert.equal(observer.state.ranking[0].rebuyCount, 10);
+});
+
+test('自定义奇数起始筹码向下取半，局中补筹不改变弃牌、全下或底池', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const manager = new RoomManager();
+  const a = new Peer(manager);
+  const b = new Peer(manager);
+  const c = new Peer(manager);
+  a.request({ type: 'create_room', name: 'A', startingChips: 999, bigBlind: 999 });
+  const { roomCode } = a.state;
+  b.request({ type: 'join_room', name: 'B', roomCode });
+  c.request({ type: 'join_room', name: 'C', roomCode });
+  a.request({ type: 'start_game' });
+  a.request({ type: 'action', action: 'fold' });
+  const { pot, actionDeadline } = b.state;
+  a.request({ type: 'broke_bonus' });
+  c.request({ type: 'broke_bonus' });
+  assert.equal(b.state.seats[0].chips, 1498);
+  assert.ok(b.state.seats[0].folded);
+  assert.equal(b.state.seats[2].chips, 499);
+  assert.ok(b.state.seats[2].allIn);
+  assert.equal(b.state.pot, pot);
+  assert.equal(b.state.currentSeat, 1);
+  assert.equal(b.state.actionDeadline, actionDeadline);
+});
+
+test('破产后补筹仅加半份，开新一局才恢复完整初始筹码并重置次数', (t) => {
+  t.mock.method(Math, 'random', () => 0.99);
+  const { a, b } = setup(t, { startingChips: 100, bigBlind: 100 });
+  a.request({ type: 'action', action: 'call' });
+  assert.equal(b.state.seats[1].chips, 0);
+  b.request({ type: 'broke_bonus' });
+  assert.equal(b.state.seats[1].chips, 50);
+  assert.equal(b.state.yourRebuyCount, 1);
+  assert.equal(b.state.sessionEnded, true);
+  a.request({ type: 'session_choice', choice: 'new_game' });
+  b.request({ type: 'session_choice', choice: 'new_game' });
+  assert.equal(b.state.phase, 'waiting');
+  assert.equal(b.state.seats[1].chips, 100);
+  assert.equal(b.state.yourRebuyCount, 0);
+  const row = b.state.ranking.find((r) => r.name === 'B')!;
+  assert.equal(row.totalBuyIn, 250);
+  assert.equal(row.net, -100);
+});
 
 test('等待开局时房主断线满 5 分钟，留桌玩家立即收到房主移交和空座', (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });

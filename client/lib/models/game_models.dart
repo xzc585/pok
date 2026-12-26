@@ -457,9 +457,8 @@ class RoomState {
           ? LegalActions.fromJson(json['legalActions'] as Map<String, dynamic>)
           : null,
       yourSeat: json['yourSeat'] as int?,
-      readySeats: (json['readySeats'] as List? ?? [])
-          .map((e) => e as int)
-          .toList(),
+      readySeats:
+          (json['readySeats'] as List? ?? []).map((e) => e as int).toList(),
       awaitingReady: json['awaitingReady'] as bool? ?? false,
       youReady: json['youReady'] as bool? ?? false,
       actionDeadline: json['actionDeadline'] as int?,
@@ -480,6 +479,8 @@ class RoomState {
 
   bool get isWaiting => phase == 'waiting' || phase == 'hand_over';
   int get maxSeats => settings.maxSeats;
+  int get rebuyAmount =>
+      settings.startingChips >= 2 ? settings.startingChips ~/ 2 : 1;
   int get smallBlind => settings.smallBlind;
   int get bigBlind => settings.bigBlind;
 

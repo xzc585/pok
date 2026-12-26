@@ -125,6 +125,29 @@ class LocalPrefs {
 
   bool get hasCustomAvatar => _data['hasCustomAvatar'] == true;
 
+  bool get showProps => _data['showProps'] != false;
+  bool get showStrength => _data['showStrength'] != false;
+  bool get playVoiceChat => _data['playVoiceChat'] != false;
+  bool get announceActions => _data['announceActions'] != false;
+  bool get tableSounds => _data['tableSounds'] != false;
+
+  void saveTableOptions({
+    required bool showProps,
+    required bool showStrength,
+    required bool playVoiceChat,
+    required bool announceActions,
+    required bool tableSounds,
+  }) {
+    _data.addAll({
+      'showProps': showProps,
+      'showStrength': showStrength,
+      'playVoiceChat': playVoiceChat,
+      'announceActions': announceActions,
+      'tableSounds': tableSounds,
+    });
+    _save();
+  }
+
   String get avatarMime =>
       (_data['avatarMime'] as String?)?.trim().isNotEmpty == true
           ? (_data['avatarMime'] as String).trim()

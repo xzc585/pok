@@ -260,7 +260,7 @@ export class RoomManager {
     }
   }
 
-  /** 补筹：入座玩家随时可领 +100（娱乐用，无支付校验）；计入买入；每会话最多 10 次 */
+  /** 入座真人每次补筹增加本桌起始筹码的一半，计入买入。 */
   private brokeBonus(client: ClientConn): void {
     const room = client.roomCode ? this.rooms.get(client.roomCode) : undefined;
     if (!room) {
@@ -297,7 +297,7 @@ export class RoomManager {
     }
     client.lastRebuyAt = now;
 
-    const amount = 100;
+    const amount = Math.max(1, Math.floor(room.settings.startingChips / 2));
     p.chips += amount;
     // 随时可补筹，但局中绝不能清 folded/allIn（否则弃牌/全下玩家会非法重回本手）
     const betweenHands =

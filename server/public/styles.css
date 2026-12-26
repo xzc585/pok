@@ -197,6 +197,7 @@ input {
 }
 
 .topbar {
+  z-index: 5;
   display: flex; justify-content: space-between; align-items: center;
   padding: 8px 10px;
   padding-top: max(8px, env(safe-area-inset-top, 0px));
@@ -232,14 +233,40 @@ input {
   color: #ffe082;
   border-color: rgba(255, 213, 79, 0.55);
 }
-.rebuy-card .rebuy-hint {
-  margin: 10px 0 14px;
-  color: var(--gold-soft);
-  font-size: 15px;
-  font-weight: 700;
+.modal-card.rebuy-card {
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   text-align: center;
 }
-.rebuy-card .btn.block { width: 100%; margin-top: 8px; }
+.rebuy-card .rebuy-hint, .rebuy-card .rebuy-count {
+  margin: 8px 0;
+  color: #cfdfd5;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.rebuy-preview {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  border-radius: 10px;
+  padding: 10px 4px;
+  background: rgba(0,0,0,.22);
+  color: var(--gold-soft);
+  font-size: 12px;
+}
+.rebuy-preview strong {
+  display: block;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+  font-size: 22px;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+#rebuyAfter { color: #ffe082; }
+.rebuy-card .btn.block { width: 100%; min-height: 44px; margin-top: 8px; }
+#btnRebuyConfirm[data-reset="true"] { background: var(--danger); color: #fff; }
 .icon-btn.offline-pulse {
   color: #81c784;
   box-shadow: 0 0 0 2px rgba(129,199,132,.35);
@@ -360,6 +387,7 @@ body.immersive .felt {
 }
 
 .av-wrap { position: relative; width: 38px; height: 38px; margin: 0 auto; }
+button.av { padding: 0; border: 0; color: inherit; cursor: pointer; }
 .av {
   width: 38px; height: 38px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
@@ -436,6 +464,7 @@ body.immersive .felt {
 .rank-chips { color: #ffe082; font-weight: 700; flex-shrink: 0; }
 
 .host-bar, .action-bar {
+  z-index: 5;
   margin: 0 10px 8px;
   padding: 10px;
   background: rgba(16,32,24,.96);
@@ -601,13 +630,12 @@ body.immersive .felt {
 .prop-pop {
   position: fixed;
   z-index: 46;
-  width: 168px;
-  padding: 8px 8px 10px;
+  width: min(252px, calc(100vw - 16px));
+  padding: 10px;
   background: rgba(18, 34, 26, 0.96);
   border: 1px solid rgba(201, 162, 39, 0.55);
   border-radius: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  transform: translate(-50%, -100%);
   pointer-events: auto;
 }
 .prop-pop-arrow {
@@ -622,9 +650,6 @@ body.immersive .felt {
   border-bottom: 1px solid rgba(201, 162, 39, 0.55);
   transform: rotate(45deg);
 }
-.prop-pop.below {
-  transform: translate(-50%, 12px);
-}
 .prop-pop.below .prop-pop-arrow {
   top: -7px;
   bottom: auto;
@@ -636,7 +661,7 @@ body.immersive .felt {
 .prop-pop-title {
   text-align: center;
   color: var(--gold);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   margin-bottom: 6px;
   white-space: nowrap;
@@ -645,23 +670,28 @@ body.immersive .felt {
 }
 .prop-pop-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: auto repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: calc(100dvh - 68px);
+  overflow-y: auto;
 }
+.prop-group { align-self: center; font-size: 12px; color: #b4cec0; }
 .prop-item {
   text-align: center;
-  padding: 8px 2px 6px;
+  min-height: 54px;
+  padding: 5px 0;
   background: #1a2e24;
   border-radius: 8px;
   border: 1px solid rgba(201, 162, 39, 0.28);
   color: var(--gold-soft);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
 }
+.prop-item:active { background: #365946; border-color: var(--gold); }
 .prop-item .pe {
   display: block;
-  font-size: 20px;
+  font-size: 23px;
   margin-bottom: 2px;
 }
 
@@ -738,7 +768,9 @@ body.immersive .felt {
     margin: 2px auto;
   }
   body.immersive .felt {
-    max-height: calc(100dvh - 100px);
+    min-height: 0;
+    max-height: 100%;
+    margin: 4px auto;
   }
   #seats {
     padding: 9% 6% 11% 6%;
@@ -775,6 +807,57 @@ body.immersive .felt {
 
 body.landscape .table-stage {
   padding: 0;
+}
+
+/* 小屏横置时给头像留出独立点击区域，避免加注栏把牌桌挤到顶栏后面。 */
+@media (orientation: landscape) and (max-height: 480px) {
+  .turn-banner {
+    position: absolute;
+    z-index: 6;
+    top: calc(5px + env(safe-area-inset-top, 0px));
+    left: 42%;
+    transform: translateX(-50%);
+    border-radius: 20px;
+    padding: 2px 10px 2px 3px;
+    font-size: 12px;
+  }
+  .action-bar, body.immersive .action-bar {
+    display: flex; gap: 12px; align-items: center;
+    margin-bottom: 4px; padding: 4px 10px;
+  }
+  .raise-box, .act-btns { flex: 1; min-width: 0; }
+  .act-btns { display: grid; grid-template-columns: 1fr 1fr; margin: 0; gap: 4px; }
+  body.immersive .act-btns .btn { padding: 2px; min-width: 0; }
+  .seat { width: 106px; }
+  .seat-stack {
+    display: grid;
+    grid-template-columns: 34px minmax(0,1fr);
+    grid-template-rows: repeat(4, 13px);
+    gap: 0 5px;
+  }
+  .seat-stack .av-wrap { grid-column: 1; grid-row: 1 / 5; }
+  .seat-stack > :is(.name,.chips,.bet,.act,.rm-bot) { grid-column: 2; }
+  .seat-stack .holes { position: absolute; left: 100%; top: 10px; }
+  .seat-stack .cd-ring { position: absolute; right: 100%; top: 10px; }
+  .seat-stack .bubble { position: absolute; bottom: 100%; }
+  .pot { left: 26%; top: 50%; }
+  .board { top: 50%; }
+  .modal-card.rebuy-card { padding: 8px 12px; }
+  .rebuy-card .btn.block { width: auto; min-width: 90px; }
+}
+
+@media (orientation: portrait) and (max-height: 760px) {
+  .seat-stack .holes:has(.back) { display: none; }
+  .seat-stack .cd-ring { position: absolute; top: 0; right: -10px; }
+  .seat .mic-tag { display: none; }
+  body.immersive .action-bar { padding: 6px; }
+  body.immersive .act-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  body.immersive .act-btns .btn { min-height: 42px; padding: 4px; }
+}
+
+@media (orientation: portrait) and (max-height: 625px) {
+  .seat:first-child .holes { position: absolute; left: 100%; top: 24px; }
+  .seat:first-child { top: 82% !important; }
 }
 
 .prop-flight {

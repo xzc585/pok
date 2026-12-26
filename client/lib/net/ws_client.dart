@@ -538,7 +538,7 @@ class PokClient extends ChangeNotifier {
   void throwProp(int toSeat, String prop) =>
       send({'type': 'throw_prop', 'toSeat': toSeat, 'prop': prop});
 
-  /// 补筹：入座后随时 +100（服务端校验）
+  /// 每次按本桌初始筹码的一半补充，发放和记账由服务端决定。
   void claimBrokeBonus() => send({'type': 'broke_bonus'});
 
   void clearError() {
@@ -553,12 +553,10 @@ class PokClient extends ChangeNotifier {
 
   void clearHandResult() {
     lastHandResult = null;
-    notifyListeners();
   }
 
   void clearProp() {
     lastProp = null;
-    notifyListeners();
   }
 
   void _onMessage(dynamic raw) {

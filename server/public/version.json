@@ -1,9 +1,9 @@
 {
   "force": false,
-  "versionName": "1.4.12",
-  "versionCode": 20,
-  "sizeBytes": 59840224,
-  "sha256": "c0cc3568351fa95126fb00db6a38379a2b55a246a89988de6f90cd196d50d130",
-  "notes": "大厅和牌桌可手动重连，行动中掉线保留剩余时间。新增开房预设、输入房号观战、最佳五张高亮和快捷加注，优化翻牌动画与操作反馈。",
-  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=20"
+  "versionName": "1.4.13",
+  "versionCode": 21,
+  "sizeBytes": 60103588,
+  "sha256": "16d1c60615175cb11b02958957832c307689ad6d1d2959f8e4e293a845598a91",
+  "notes": "每次补筹改为本桌初始筹码的一半，确认前可预览余额。点头像送道具或喊话。牌桌工具新增最近 20 手回顾、好友邀请、自动准备和声音设置。",
+  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=21"
 }
