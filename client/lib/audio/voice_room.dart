@@ -44,8 +44,8 @@ class VoiceRoom {
   static const _volNormal = 1.0;
   static const _volWithTts = 1.0;
 
-  final AudioRecorder _rec = AudioRecorder();
-  final AudioPlayer _player = AudioPlayer();
+  late final AudioRecorder _rec = AudioRecorder();
+  late final AudioPlayer _player = AudioPlayer();
   bool micOn = false;
   bool _chunkBusy = false;
   /// 闭麦时若 flush 正忙，结束后再补一次 final flush
@@ -236,12 +236,7 @@ class VoiceRoom {
   Future<void> stop() async {
     _chunkTimer?.cancel();
     _chunkTimer = null;
-    if (!micOn) {
-      try {
-        await _rec.stop();
-      } catch (_) {}
-      return;
-    }
+    if (!micOn) return;
     if (_chunkBusy) {
       _pendingStop = true;
       while (_chunkBusy || _pendingStop) {

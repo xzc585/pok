@@ -1,6 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'audio/voice.dart';
 import 'net/ws_client.dart';
@@ -13,8 +14,10 @@ Future<void> main() async {
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
-  await Voice.instance.init();
   runApp(const PokApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(Voice.instance.init());
+  });
 }
 
 class PokApp extends StatefulWidget {
@@ -30,7 +33,7 @@ class _PokAppState extends State<PokApp> {
 
   @override
   void dispose() {
-    client.disconnect();
+    client.dispose();
     super.dispose();
   }
 
@@ -46,9 +49,6 @@ class _PokAppState extends State<PokApp> {
           seedColor: const Color(0xFFC9A227),
           brightness: Brightness.dark,
           surface: const Color(0xFF0B1F16),
-        ),
-        textTheme: GoogleFonts.notoSansScTextTheme(
-          ThemeData(brightness: Brightness.dark).textTheme,
         ),
       ),
       home: _splashDone

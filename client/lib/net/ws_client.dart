@@ -4,8 +4,6 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:web_socket_channel/io.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../audio/voice.dart';
 import '../config.dart';
@@ -15,15 +13,35 @@ import '../storage/local_prefs.dart';
 typedef JsonMap = Map<String, dynamic>;
 
 class PokClient extends ChangeNotifier {
-  WebSocketChannel? _channel;
+  PokClient({
+    this.heartbeatInterval = const Duration(seconds: 6),
+    this.roomRestoreTimeout = const Duration(seconds: 10),
+  });
+
+  final Duration heartbeatInterval;
+  final Duration roomRestoreTimeout;
+  WebSocket? _socket;
   StreamSubscription? _sub;
   Timer? _pingTimer;
   Timer? _reconnectTimer;
   bool _intentionalClose = false;
-  Future<void>? _connection;
+  Completer<void>? _connection;
+  Completer<void>? _restoring;
   Timer? _roomListTimer;
-  bool _reconnecting = false;
   int _reconnectAttempt = 0;
+  String? _roomName;
+  String? _requestedRoomCode;
+  bool _roomSynced = false;
+  String? _connectionError;
+  final _latency = ValueNotifier<int?>(null);
+  Stopwatch? _pingClock;
+  int _unansweredPings = 0;
+
+  bool get connecting => _connection != null;
+  bool get roomReady => connected && room != null && _roomSynced;
+  String? get connectionError => _connectionError;
+  ValueListenable<int?> get latency => _latency;
+  int? get latencyMs => _latency.value;
 
   String? playerId;
   String? lastError;
@@ -31,12 +49,15 @@ class PokClient extends ChangeNotifier {
   RoomState? room;
   HandResult? lastHandResult;
   PropEvent? lastProp;
+
   /// 语音分片：base64 + mime（他人开麦时）
   ({int seat, String name, String data, String mime})? lastVoiceChunk;
   final Set<int> micOnSeats = {};
+
   /// 需要用户确认是否顶号
   ({String roomCode, String name, String message})? reconnectConflict;
   final List<ChatMessage> liveChat = [];
+
   /// 大厅「在线房间」列表
   List<RoomListItem> roomList = [];
   bool roomListLoading = false;
@@ -44,164 +65,259 @@ class PokClient extends ChangeNotifier {
   bool autoReconnect = true;
   String serverUrl = '';
   int avatarId = Random().nextInt(12);
+
   /// 本机自定义头像路径（持久化预览）
   String? localAvatarPath;
+
   /// 主动离开房间后忽略迟到的 room_state，防止大厅/牌桌来回跳
   bool _ignoreRoomState = false;
 
-  Future<void> connect([String? host]) {
-    // 手动进房和切回前台可能同时触发连接，复用同一次握手。
-    return _connection ??= _open(host).whenComplete(() {
-      _connection = null;
-      if (!connected && _reconnecting) _scheduleReconnect('connect-fail');
-    });
+  Future<void> connect([String? host]) => _startConnection(host: host);
+
+  /// 即使旧连接看起来还在线，也立即重建。不会并行打开多个连接。
+  Future<void> manualReconnect() => _startConnection(reconnect: true);
+
+  Future<void> tryAutoReconnect() {
+    if (!autoReconnect || _intentionalClose || connected) {
+      return _connection?.future ?? Future.value();
+    }
+    return _startConnection(reconnect: true);
   }
 
-  Future<void> _open(String? host) async {
+  Future<void> _startConnection({String? host, bool reconnect = false}) {
+    final current = _connection;
+    if (current != null) return current.future;
+    final attempt = _connection = Completer<void>();
     _intentionalClose = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
-    await disconnect(keepSession: true, stopAutoReconnect: false);
-    if (_intentionalClose) return;
+    _connectionError = null;
     lastError = null;
     reconnectConflict = null;
+    unawaited(_open(attempt, host, reconnect));
+    return attempt.future;
+  }
 
-    var url =
-        (host ?? (serverUrl.isEmpty ? kDefaultServerHost : serverUrl)).trim();
-    if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
-      if (!url.contains('/')) {
-        url = 'ws://$url/ws';
-      } else {
+  Future<void> _open(
+    Completer<void> attempt,
+    String? host,
+    bool reconnect,
+  ) async {
+    try {
+      final closing = _closeSocket();
+      notifyListeners();
+      await closing;
+      if (_connection != attempt) return;
+
+      var url =
+          (host ?? (serverUrl.isEmpty ? kDefaultServerHost : serverUrl)).trim();
+      if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
         url = 'ws://$url';
       }
-    } else if (!url.endsWith('/ws')) {
-      url = url.replaceAll(RegExp(r'/$'), '');
-      url = '$url/ws';
-    }
-
-    serverUrl = url;
-    try {
-      final socket = await WebSocket.connect(url).timeout(
+      if (!url.endsWith('/ws')) {
+        url = "${url.replaceFirst(RegExp(r'/$'), '')}/ws";
+      }
+      serverUrl = url;
+      final opening = WebSocket.connect(url);
+      final socket = await opening.timeout(
         const Duration(seconds: 10),
-        onTimeout: () =>
-            throw TimeoutException('连接超时：请确认手机网络能访问服务器 18080'),
+        onTimeout: () {
+          // Future.timeout 不会取消底层握手，清理超时后才建好的连接。
+          unawaited(opening.then<void>((s) => s.close()).catchError((_) {}));
+          throw TimeoutException('连接超时');
+        },
       );
-      if (_intentionalClose) {
+      if (_connection != attempt) {
         await socket.close();
         return;
       }
-      _channel = IOWebSocketChannel(socket);
-      connected = true;
-      _reconnectAttempt = 0;
-      notifyListeners();
 
-      _sub = _channel!.stream.listen(
-        _onMessage,
-        onError: (e) {
-          lastError = '连接错误: $e';
-          connected = false;
-          _stopRoomListLoading();
-          notifyListeners();
-          _scheduleReconnect('error');
+      _socket = socket;
+      connected = true;
+      _sub = socket.listen(
+        (raw) {
+          if (_socket == socket) _onMessage(raw);
+        },
+        onError: (_) {
+          if (_socket == socket) _connectionLost('网络连接异常');
         },
         onDone: () {
-          connected = false;
-          _stopRoomListLoading();
-          notifyListeners();
-          _scheduleReconnect('done');
+          if (_socket == socket) _connectionLost('连接已断开');
         },
       );
-
-      _pingTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-        send({'type': 'ping'});
-      });
-
-      // 每次连接只同步一次头像，随后再发送创建/加入请求。
+      _pingTimer = Timer.periodic(heartbeatInterval, (_) => _heartbeat());
+      _heartbeat();
       await syncCustomAvatarToServer();
+      if (_socket != socket) return;
+
+      final activeRoom = room;
+      if (activeRoom != null) {
+        await _restoreRoom(activeRoom);
+      } else {
+        _reconnectAttempt = 0;
+        if (reconnect) listRooms();
+      }
     } catch (e) {
-      if (_intentionalClose) return;
-      if (!_reconnecting) lastError = '无法连接服务器: $e';
-      connected = false;
-      notifyListeners();
+      if (_connection != attempt) return;
+      _connectionError =
+          e is TimeoutException ? '连接超时，请检查网络' : '无法连接服务器，请检查网络后重试';
+      if (!reconnect) lastError = _connectionError;
+      await _closeSocket();
+    } finally {
+      if (_connection == attempt) {
+        _connection = null;
+        if (!connected && (reconnect || room != null)) {
+          _scheduleReconnect();
+        }
+        attempt.complete();
+        notifyListeners();
+      }
     }
   }
 
-  void _scheduleReconnect(String reason) {
+  Future<void> _restoreRoom(RoomState previous) async {
+    // 仅恢复主动进入的房间。预填昵称和房号可能已被改过。
+    final name = _roomName ?? LocalPrefs.instance.nickname;
+    if (name.isEmpty) {
+      _connectionError = '未找到昵称，请返回大厅重新加入';
+      return;
+    }
+    final pending = _restoring = Completer<void>();
+    if (previous.isSpectator) {
+      spectateRoom(previous.roomCode, name);
+    } else {
+      reconnectRoom(previous.roomCode, name);
+    }
+    await pending.future.timeout(roomRestoreTimeout, onTimeout: () {
+      if (_restoring == pending) _connectionLost('恢复房间超时');
+    });
+  }
+
+  void _finishRestore() {
+    _restoring?.complete();
+    _restoring = null;
+  }
+
+  void _rejectRestore(String message) {
+    _connectionError = '$message，请返回大厅重新加入';
+    _ignoreRoomState = true;
+    _finishRestore();
+  }
+
+  void _heartbeat() {
+    if (!connected) return;
+    // 连续三轮既无 pong 也无业务数据才重连，避免偶发丢包触发断线弃牌。
+    if (_unansweredPings >= 3) {
+      _connectionLost('服务器长时间未响应');
+      return;
+    }
+    if (_pingClock != null) _latency.value = null;
+    _pingClock = Stopwatch()..start();
+    _unansweredPings++;
+    send({'type': 'ping'});
+  }
+
+  void _connectionLost(String message) {
+    _connectionError = message;
+    unawaited(_closeSocket());
+    _scheduleReconnect();
+    notifyListeners();
+  }
+
+  void _scheduleReconnect() {
     if (!autoReconnect ||
         _intentionalClose ||
-        _connection != null ||
+        connecting ||
         _reconnectTimer != null) {
       return;
     }
-    final delaySec = min(1 << _reconnectAttempt.clamp(0, 4), 16);
+    final delaySec = 1 << _reconnectAttempt.clamp(0, 4);
     _reconnectAttempt++;
-    debugPrint('ws schedule reconnect ($reason) in ${delaySec}s');
     _reconnectTimer = Timer(Duration(seconds: delaySec), () {
       _reconnectTimer = null;
       unawaited(tryAutoReconnect());
     });
   }
 
-  /// 切回前台 / 掉线后自动重连；若曾在房间则尝试房间重连
-  Future<void> tryAutoReconnect() async {
-    if (!autoReconnect ||
-        _intentionalClose ||
-        _reconnecting ||
-        _connection != null) {
-      return;
-    }
-    if (connected) return;
-    _reconnecting = true;
+  Future<void> _closeSocket() async {
+    // 先隔离旧连接，防止它的迟到消息或 onDone 影响新连接。
+    final socket = _socket;
+    final sub = _sub;
+    _socket = null;
+    _sub = null;
+    connected = false;
+    _roomSynced = false;
+    _finishRestore();
+    _pingTimer?.cancel();
+    _pingTimer = null;
+    _pingClock = null;
+    _unansweredPings = 0;
+    _latency.value = null;
+    _stopRoomListLoading();
     try {
-      await connect();
-      if (!connected) return;
-      final name = LocalPrefs.instance.nickname;
-      // 大厅里记住的房号仅用于预填，不能据此自动回座。
-      final activeRoom = room;
-      if (activeRoom != null && name.isNotEmpty) {
-        if (activeRoom.isSpectator) {
-          spectateRoom(activeRoom.roomCode, name);
-        } else {
-          reconnectRoom(activeRoom.roomCode, name);
-        }
-      } else {
-        listRooms();
-      }
-    } finally {
-      _reconnecting = false;
-    }
+      // 正常断开给服务端留出释放在线状态的时间，假死时不无限等。
+      await Future.wait([
+        if (socket != null) socket.close(),
+        if (sub != null) sub.cancel(),
+      ]).timeout(const Duration(milliseconds: 600));
+    } catch (_) {}
   }
 
   Future<void> disconnect({
     bool keepSession = false,
     bool stopAutoReconnect = true,
   }) async {
-    if (stopAutoReconnect) {
-      _intentionalClose = true;
-      _reconnectTimer?.cancel();
-      _reconnectTimer = null;
-    }
-    _pingTimer?.cancel();
-    _pingTimer = null;
-    _stopRoomListLoading();
-    await _sub?.cancel();
-    _sub = null;
-    try {
-      await _channel?.sink.close();
-    } catch (_) {}
-    _channel = null;
-    connected = false;
+    if (stopAutoReconnect) _intentionalClose = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _connection?.complete();
+    _connection = null;
+    _connectionError = null;
+    final closing = _closeSocket();
     if (!keepSession) {
       playerId = null;
       room = null;
+      _roomName = null;
+      _requestedRoomCode = null;
       liveChat.clear();
     }
     notifyListeners();
+    await closing;
+  }
+
+  @override
+  void dispose() {
+    _intentionalClose = true;
+    _reconnectTimer?.cancel();
+    _connection?.complete();
+    _connection = null;
+    unawaited(_closeSocket());
+    _latency.dispose();
+    super.dispose();
   }
 
   void send(JsonMap msg) {
-    if (_channel == null || !connected) return;
-    _channel!.sink.add(jsonEncode(msg));
+    if (_socket == null || !connected) return;
+    if (_socket!.readyState != WebSocket.open) {
+      _connectionLost('连接已断开');
+      return;
+    }
+    if (room != null &&
+        !roomReady &&
+        !const {
+          'ping',
+          'upload_avatar',
+          'join_room',
+          'reconnect',
+          'leave_room',
+        }.contains(msg['type'])) {
+      return;
+    }
+    try {
+      _socket!.add(jsonEncode(msg));
+    } on WebSocketException {
+      _connectionLost('连接已断开');
+    }
   }
 
   void createRoom({
@@ -210,7 +326,7 @@ class PokClient extends ChangeNotifier {
     int? bigBlind,
     int? maxRaise,
   }) {
-    _allowRoomState();
+    _allowRoomState(name);
     send({
       'type': 'create_room',
       'name': name,
@@ -222,7 +338,7 @@ class PokClient extends ChangeNotifier {
   }
 
   void joinRoom(String roomCode, String name, {bool spectate = false}) {
-    _allowRoomState();
+    _allowRoomState(name, roomCode);
     send({
       'type': 'join_room',
       'roomCode': roomCode,
@@ -267,7 +383,7 @@ class PokClient extends ChangeNotifier {
   }
 
   void reconnectRoom(String roomCode, String name, {bool force = false}) {
-    _allowRoomState();
+    _allowRoomState(name, roomCode);
     send({
       'type': 'reconnect',
       'roomCode': roomCode,
@@ -287,7 +403,7 @@ class PokClient extends ChangeNotifier {
     final done = Completer<void>();
     void check() {
       if (done.isCompleted) return;
-      if (room != null ||
+      if (roomReady ||
           lastError != null ||
           reconnectConflict != null ||
           !connected) {
@@ -315,6 +431,12 @@ class PokClient extends ChangeNotifier {
     // 主动离开后忽略迟到的 room_state，避免大厅↔牌桌来回跳
     _ignoreRoomState = true;
     send({'type': 'leave_room'});
+    _finishRestore();
+    _roomSynced = false;
+    _roomName = null;
+    _requestedRoomCode = null;
+    _connectionError = null;
+    reconnectConflict = null;
     playerId = null;
     room = null;
     lastHandResult = null;
@@ -322,10 +444,18 @@ class PokClient extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _allowRoomState() {
+  void _allowRoomState(String name, [String? roomCode]) {
     _stopRoomListLoading();
+    _roomName = name;
+    _requestedRoomCode = roomCode?.trim().toUpperCase();
     _ignoreRoomState = false;
   }
+
+  bool _acceptRoom(String? code) =>
+      !_ignoreRoomState &&
+      (code == null ||
+          _requestedRoomCode == null ||
+          code == _requestedRoomCode);
 
   void addBot([String? name]) => send({
         'type': 'add_bot',
@@ -342,6 +472,7 @@ class PokClient extends ChangeNotifier {
       });
   void startGame() => send({'type': 'start_game'});
   void ready() => send({'type': 'ready'});
+
   /// 会话结束后表决：continue / new_game（须全员一致）
   void sessionChoice(String choice) =>
       send({'type': 'session_choice', 'choice': choice});
@@ -434,11 +565,20 @@ class PokClient extends ChangeNotifier {
     try {
       final data = jsonDecode(raw as String) as JsonMap;
       final type = data['type'] as String?;
+      if (type != null) _unansweredPings = 0;
       switch (type) {
         case 'pong':
+          final clock = _pingClock;
+          _pingClock = null;
+          if (clock != null) _latency.value = clock.elapsedMilliseconds;
           break;
         case 'error':
-          lastError = data['message'] as String? ?? '未知错误';
+          final message = data['message'] as String? ?? '未知错误';
+          if (_restoring != null) {
+            _rejectRestore(message);
+          } else {
+            lastError = message;
+          }
           notifyListeners();
           break;
         case 'kicked':
@@ -449,10 +589,18 @@ class PokClient extends ChangeNotifier {
           kickMessage = data['message'] as String? ?? '你已被顶号下线';
           playerId = null;
           room = null;
-          connected = false;
+          _roomName = null;
+          _requestedRoomCode = null;
+          unawaited(_closeSocket());
           notifyListeners();
           break;
         case 'reconnect_conflict':
+          if (!_acceptRoom(data['roomCode'] as String?)) break;
+          if (_restoring != null) {
+            _rejectRestore('该昵称已在线');
+            notifyListeners();
+            break;
+          }
           reconnectConflict = (
             roomCode: data['roomCode'] as String? ?? '',
             name: data['name'] as String? ?? '',
@@ -470,14 +618,23 @@ class PokClient extends ChangeNotifier {
         case 'room_created':
         case 'joined':
         case 'reconnected':
-          if (_ignoreRoomState) break;
+          final code = data['roomCode'] as String?;
+          if (!_acceptRoom(code)) break;
+          _requestedRoomCode ??= code;
           playerId = data['playerId'] as String?;
           reconnectConflict = null;
           notifyListeners();
           break;
         case 'room_state':
           if (_ignoreRoomState) break;
-          room = RoomState.fromJson(data['state'] as JsonMap);
+          final next = RoomState.fromJson(data['state'] as JsonMap);
+          if (!_acceptRoom(next.roomCode)) break;
+          _requestedRoomCode = next.roomCode;
+          room = next;
+          _roomSynced = true;
+          _connectionError = null;
+          _reconnectAttempt = 0;
+          _finishRestore();
           if (room!.chat.isNotEmpty) {
             liveChat
               ..clear()

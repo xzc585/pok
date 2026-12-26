@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../audio/sfx.dart';
 import '../audio/voice.dart';
@@ -10,6 +9,7 @@ import '../models/game_models.dart';
 import '../net/ws_client.dart';
 import '../storage/local_prefs.dart';
 import '../update/app_update.dart';
+import '../widgets/connection_control.dart';
 import '../widgets/player_avatar.dart';
 import 'table_screen.dart';
 
@@ -31,6 +31,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   bool _busy = false;
   bool _showAdvanced = false;
   bool _prefsReady = false;
+
   /// 正在主动进房时才允许跳转牌桌，避免离开后被推回
   bool _expectingTable = false;
 
@@ -101,10 +102,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF1A2E24),
-          title: Text('顶号确认',
-              style: GoogleFonts.notoSansSc(color: const Color(0xFFC9A227))),
-          content: Text(c.message,
-              style: GoogleFonts.notoSansSc(color: Colors.white)),
+          title: Text('顶号确认', style: TextStyle(color: const Color(0xFFC9A227))),
+          content: Text(c.message, style: TextStyle(color: Colors.white)),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -165,7 +164,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _ensureConnected() async {
-    if (widget.client.connected) return;
+    if (widget.client.connected && !widget.client.connecting) return;
     await widget.client.connect();
     if (!mounted) throw Exception('已退出大厅');
     if (!widget.client.connected) {
@@ -183,6 +182,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
 
   Future<void> _run(Future<void> Function() job) async {
     if (_busy || !mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _busy = true;
       _expectingTable = true;
@@ -200,7 +200,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
       await _enterTableIfReady();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
       }
     } finally {
       _expectingTable = false;
@@ -222,7 +223,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
       await _ensureConnected();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
       }
       return;
     } finally {
@@ -257,7 +259,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                           Expanded(
                             child: Text(
                               '在线房间',
-                              style: GoogleFonts.notoSansSc(
+                              style: TextStyle(
                                 color: const Color(0xFFFFD54F),
                                 fontSize: 18,
                                 fontWeight: FontWeight.w800,
@@ -283,7 +285,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                     ),
                     Text(
                       '仅显示有人在线的房间；全员离线 5 分钟后房间会自动销毁',
-                      style: GoogleFonts.notoSansSc(
+                      style: TextStyle(
                           color: const Color(0xFF90A4AE), fontSize: 12),
                     ),
                     const SizedBox(height: 8),
@@ -296,13 +298,13 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                               ? Center(
                                   child: Text(
                                     '暂无在线房间，去创建一个吧',
-                                    style: GoogleFonts.notoSansSc(
+                                    style: TextStyle(
                                         color: const Color(0xFFB0BEC5)),
                                   ),
                                 )
                               : ListView.separated(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      12, 4, 12, 16),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 4, 12, 16),
                                   itemCount: rooms.length,
                                   separatorBuilder: (_, __) =>
                                       const SizedBox(height: 8),
@@ -344,7 +346,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
             await _persistBeforeEnter();
             await _ensureConnected();
             // 服务端按昵称自动：重连 / 入座 / 观战
-            widget.client.joinRoom(r.roomCode, _nameCtrl.text.trim());
+            widget.client.joinRoom(r.roomCode, _nameCtrl.text.trim(),
+                spectate: action == '观战');
           });
         },
         child: Padding(
@@ -352,7 +355,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
           child: Row(
             children: [
               Container(
-                width: 48,
+                width: 66,
                 height: 48,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
@@ -362,7 +365,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                 ),
                 child: Text(
                   r.roomCode,
-                  style: GoogleFonts.notoSansSc(
+                  style: TextStyle(
                     color: const Color(0xFFC9A227),
                     fontWeight: FontWeight.w800,
                     fontSize: 13,
@@ -376,7 +379,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                   children: [
                     Text(
                       '房主 ${r.hostName} · ${r.phaseLabel}',
-                      style: GoogleFonts.notoSansSc(
+                      style: TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w600,
                         fontSize: 14,
@@ -384,8 +387,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '在线 ${r.onlineCount}/${r.playerCount} · ${r.smallBlind}/${r.bigBlind} · 加注≤${r.maxRaise}',
-                      style: GoogleFonts.notoSansSc(
+                      '在线 ${r.onlineCount} · 座位 ${r.playerCount}/${r.maxSeats} · ${r.smallBlind}/${r.bigBlind} · 加注≤${r.maxRaise}',
+                      style: TextStyle(
                           color: const Color(0xFF9BB59A), fontSize: 12),
                     ),
                   ],
@@ -393,7 +396,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
               ),
               Text(
                 action,
-                style: GoogleFonts.notoSansSc(
+                style: TextStyle(
                   color: action == '加入'
                       ? const Color(0xFF81C784)
                       : const Color(0xFF90CAF9),
@@ -430,151 +433,278 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
     }
   }
 
+  static const _presets = [
+    ('快节奏', 500, 10, 100),
+    ('经典', 1000, 10, 200),
+    ('深筹码', 2000, 10, 400),
+  ];
+
+  void _preset((String, int, int, int) preset) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _chipsCtrl.text = '${preset.$2}';
+      _bbCtrl.text = '${preset.$3}';
+      _maxRaiseCtrl.text = '${preset.$4}';
+    });
+  }
+
+  void _join({bool spectate = false}) {
+    final name = _nameCtrl.text.trim();
+    final code = _roomCtrl.text.trim().toUpperCase();
+    if (name.isEmpty || !RegExp(r'^[A-Z0-9]{6}$').hasMatch(code)) {
+      _hint(name.isEmpty ? '请先填写昵称' : '请输入 6 位房间号');
+      return;
+    }
+    _run(() async {
+      await _persistBeforeEnter();
+      await _ensureConnected();
+      widget.client.joinRoom(code, name, spectate: spectate);
+    });
+  }
+
+  void _hint(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _create() {
+    final chips = int.tryParse(_chipsCtrl.text) ?? 0;
+    final blind = int.tryParse(_bbCtrl.text) ?? 0;
+    final cap = int.tryParse(_maxRaiseCtrl.text) ?? 0;
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) return _hint('请先填写昵称');
+    if (chips < 100 || chips > 100000) return _hint('起始筹码应为 100 到 100000');
+    if (blind < 2 || blind > 5000) return _hint('大盲注应为 2 到 5000');
+    if (cap < blind || cap > 100000) return _hint('每轮加注上限应为 $blind 到 100000');
+    _run(() async {
+      await _persistBeforeEnter();
+      await _ensureConnected();
+      widget.client.createRoom(
+          name: name, startingChips: chips, bigBlind: blind, maxRaise: cap);
+    });
+  }
+
+  Widget _settings() {
+    final bb = int.tryParse(_bbCtrl.text) ?? 0;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        border: Border.all(color: const Color(0x40E5C477)),
+        borderRadius: BorderRadius.circular(20),
+        color: const Color(0x8010241C),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          const Expanded(
+              child: Text('新建牌桌',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+          TextButton.icon(
+            onPressed: _busy
+                ? null
+                : () => setState(() => _showAdvanced = !_showAdvanced),
+            style:
+                TextButton.styleFrom(foregroundColor: const Color(0xFFE8D5A3)),
+            icon:
+                Icon(_showAdvanced ? Icons.expand_less : Icons.tune, size: 17),
+            label: Text(_showAdvanced ? '收起设置' : '自定义'),
+          ),
+        ]),
+        Row(children: [
+          for (final p in _presets) ...[
+            if (p != _presets.first) const SizedBox(width: 6),
+            Expanded(child: Builder(builder: (context) {
+              final selected = _chipsCtrl.text == '${p.$2}' &&
+                  _bbCtrl.text == '${p.$3}' &&
+                  _maxRaiseCtrl.text == '${p.$4}';
+              return Semantics(
+                selected: selected,
+                child: OutlinedButton(
+                  onPressed: _busy ? null : () => _preset(p),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    foregroundColor:
+                        selected ? const Color(0xFFFFDB85) : Colors.white70,
+                    backgroundColor:
+                        selected ? const Color(0x21FFCE66) : Colors.transparent,
+                    side: BorderSide(
+                        color: selected
+                            ? const Color(0xFFEBBD63)
+                            : Colors.white24),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Text(p.$1,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13)),
+                    Text('${p.$2 ~/ p.$3} BB',
+                        style: const TextStyle(fontSize: 11)),
+                  ]),
+                ),
+              );
+            })),
+          ],
+        ]),
+        AnimatedSize(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          alignment: Alignment.topCenter,
+          curve: Curves.easeOutCubic,
+          child: _showAdvanced
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: Column(children: [
+                    _field(_chipsCtrl, '起始筹码', '1000'),
+                    const SizedBox(height: 12),
+                    _field(_bbCtrl, '大盲注', '10'),
+                    const SizedBox(height: 12),
+                    _field(_maxRaiseCtrl, '每轮累计加注上限', '200'),
+                  ]),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          child: Text(
+              '筹码 ${_chipsCtrl.text}   ·   盲注 ${bb ~/ 2}/$bb   ·   加注上限 ${_maxRaiseCtrl.text}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12, color: Color(0xFFB6CEBE))),
+        ),
+        ElevatedButton(
+          onPressed: _busy ? null : _create,
+          style: _primaryBtn(),
+          child: const Text('创建房间'),
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_prefsReady) {
       return const Scaffold(
         backgroundColor: Color(0xFF0B1F16),
-        body: Center(child: CircularProgressIndicator(color: Color(0xFFC9A227))),
+        body:
+            Center(child: CircularProgressIndicator(color: Color(0xFFC9A227))),
       );
     }
-
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
+      body: DecoratedBox(
         decoration: const BoxDecoration(
           gradient: RadialGradient(
-            center: Alignment(0, -0.3),
-            radius: 1.2,
-            colors: [Color(0xFF1A4D3A), Color(0xFF0B1F16)],
+            center: Alignment(-0.55, -0.85),
+            radius: 1.45,
+            colors: [Color(0xFF225740), Color(0xFF0D2A20), Color(0xFF081B15)],
           ),
         ),
         child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 16),
-                Text(
-                  'POK',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.playfairDisplay(
-                    color: const Color(0xFFC9A227),
-                    fontSize: 56,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 8,
-                  ),
-                ),
-                Text(
-                  '德州扑克 · 昵称已记住 · 加入即自动回座/观战',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.notoSansSc(
-                    color: const Color(0xFFB8C9B0),
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Center(
-                  child: Column(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 10),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 500),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      PlayerAvatar(
-                        avatarId: widget.client.avatarId,
-                        localPath: widget.client.localAvatarPath,
-                        size: 72,
-                        onTap: _pickAvatar,
-                      ),
-                      TextButton(
-                        onPressed: _pickAvatar,
-                        child: Text('换头像 / 上传照片',
-                            style: GoogleFonts.notoSansSc(
-                                color: const Color(0xFFE8D5A3))),
-                      ),
-                    ],
-                  ),
-                ),
-                _field(_nameCtrl, '昵称（自动记住）', '下次打开仍是这个昵称'),
-                const SizedBox(height: 10),
-                _field(_roomCtrl, '房间号（自动记住上次）', '加入房间时填写'),
-                const SizedBox(height: 12),
-                _voicePicker(),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: () {
-                    Sfx.instance.click();
-                    setState(() => _showAdvanced = !_showAdvanced);
-                  },
-                  child: Text(
-                    _showAdvanced ? '收起房间设置' : '房间设置（创建时生效）',
-                    style: GoogleFonts.notoSansSc(color: const Color(0xFFC9A227)),
-                  ),
-                ),
-                if (_showAdvanced) ...[
-                  _field(_chipsCtrl, '起始筹码（默认1000）', '1000'),
-                  const SizedBox(height: 8),
-                  _field(_bbCtrl, '大盲注（默认10）', '10'),
-                  const SizedBox(height: 8),
-                  _field(_maxRaiseCtrl, '单次加注上限（默认200）', '200'),
-                ],
-                const SizedBox(height: 18),
-                ElevatedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(() async {
-                            if (_nameCtrl.text.trim().isEmpty) {
-                              throw Exception('请输入昵称');
-                            }
-                            await _persistBeforeEnter();
-                            await _ensureConnected();
-                            widget.client.createRoom(
-                              name: _nameCtrl.text.trim(),
-                              startingChips: int.tryParse(_chipsCtrl.text),
-                              bigBlind: int.tryParse(_bbCtrl.text),
-                              maxRaise: int.tryParse(_maxRaiseCtrl.text),
-                            );
-                          }),
-                  style: _primaryBtn(),
-                  child: Text(_busy ? '连接中…' : '创建房间'),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => _run(() async {
-                            if (_nameCtrl.text.trim().isEmpty ||
-                                _roomCtrl.text.trim().isEmpty) {
-                              throw Exception('请输入昵称和房间号');
-                            }
-                            await _persistBeforeEnter();
-                            await _ensureConnected();
-                            // 服务端自动：同名重连 / 牌局中观战 / 空位入座
-                            widget.client.joinRoom(
-                              _roomCtrl.text.trim(),
-                              _nameCtrl.text.trim(),
-                            );
-                          }),
-                  style: _outlineBtn(),
-                  child: const Text('加入房间'),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _showOnlineRooms,
-                  icon: const Icon(Icons.meeting_room_outlined),
-                  label: const Text('加入在线房间'),
-                  style: _outlineBtn(),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '加入时自动：同名回座/顶号、牌局中观战、有空位则入座。全员离线满 5 分钟房间销毁。',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.notoSansSc(
-                    color: const Color(0xFF8FA88E),
-                    fontSize: 12,
-                  ),
-                ),
-                AppUpdateButton(enabled: !_busy),
-              ],
+                      Row(children: [
+                        const Expanded(
+                            child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('POK',
+                                style: TextStyle(
+                                  fontFamily: 'serif',
+                                  color: Color(0xFFF1C86F),
+                                  fontSize: 40,
+                                  height: 1.08,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 5,
+                                )),
+                            Text('德州扑克',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFFB8CDBF),
+                                  letterSpacing: 4,
+                                )),
+                          ],
+                        )),
+                        ConnectionControl(
+                            client: widget.client, enabled: !_busy),
+                      ]),
+                      const SizedBox(height: 22),
+                      Row(children: [
+                        Tooltip(
+                          message: '换头像或上传照片',
+                          child: Stack(children: [
+                            PlayerAvatar(
+                                avatarId: widget.client.avatarId,
+                                localPath: widget.client.localAvatarPath,
+                                size: 56,
+                                onTap: _pickAvatar),
+                            const Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: IgnorePointer(
+                                  child: CircleAvatar(
+                                      backgroundColor: Color(0xFFE8C66C),
+                                      radius: 10,
+                                      child: Icon(Icons.edit,
+                                          size: 12, color: Color(0xFF14281E))),
+                                )),
+                          ]),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(child: _field(_nameCtrl, '你的昵称', '自动记住昵称')),
+                      ]),
+                      const SizedBox(height: 18),
+                      Row(children: [
+                        Expanded(child: _field(_roomCtrl, '房间号', '输入 6 位房间号')),
+                        const SizedBox(width: 10),
+                        OutlinedButton(
+                            onPressed: _busy ? null : () => _join(),
+                            style: _outlineBtn(),
+                            child: const Text('加入房间')),
+                      ]),
+                      Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            TextButton.icon(
+                              onPressed: _busy ? null : _showOnlineRooms,
+                              style: TextButton.styleFrom(
+                                  foregroundColor: const Color(0xFFE8D5A3)),
+                              icon: const Icon(Icons.meeting_room_outlined,
+                                  size: 18),
+                              label: const Text('在线房间'),
+                            ),
+                            TextButton.icon(
+                              onPressed:
+                                  _busy ? null : () => _join(spectate: true),
+                              style: TextButton.styleFrom(
+                                  foregroundColor: const Color(0xFFB6D5C3)),
+                              icon: const Icon(Icons.visibility_outlined,
+                                  size: 17),
+                              label: const Text('观战'),
+                            ),
+                          ]),
+                      if (_busy)
+                        const LinearProgressIndicator(
+                            minHeight: 2, color: Color(0xFFE8C66C)),
+                      const SizedBox(height: 10),
+                      _settings(),
+                      const SizedBox(height: 12),
+                      _voicePicker(),
+                      const SizedBox(height: 10),
+                      const Text('原昵称优先回座，观战请用未入座的昵称。全员离线 5 分钟后房间解散。',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: Color(0xFF9DB5A8), fontSize: 12)),
+                      AppUpdateButton(enabled: !_busy),
+                    ]),
+              ),
             ),
           ),
         ),
@@ -587,96 +717,83 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
         foregroundColor: const Color(0xFF1A1200),
         padding: const EdgeInsets.symmetric(vertical: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle:
-            GoogleFonts.notoSansSc(fontWeight: FontWeight.w700, fontSize: 16),
+        textStyle: Theme.of(context)
+            .textTheme
+            .labelLarge!
+            .copyWith(fontWeight: FontWeight.w700, fontSize: 16),
       );
 
   ButtonStyle _outlineBtn() => OutlinedButton.styleFrom(
         foregroundColor: const Color(0xFFE8D5A3),
         side: const BorderSide(color: Color(0xFFC9A227)),
-        padding: const EdgeInsets.symmetric(vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle:
-            GoogleFonts.notoSansSc(fontWeight: FontWeight.w600, fontSize: 15),
+        textStyle: Theme.of(context)
+            .textTheme
+            .labelLarge!
+            .copyWith(fontWeight: FontWeight.w600, fontSize: 15),
       );
 
   Widget _voicePicker() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0x33000000),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0x55C9A227)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '语音声线',
-                  style: GoogleFonts.notoSansSc(
-                    color: const Color(0xFFE8D5A3),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              TextButton(
-                onPressed: () async {
-                  Sfx.instance.click();
-                  await Voice.instance.preview();
-                },
-                child: Text('试听',
-                    style: GoogleFonts.notoSansSc(
-                        color: const Color(0xFFC9A227), fontSize: 13)),
-              ),
-            ],
+    return Material(
+      color: const Color(0x3319271E),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0x33D6C087))),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        child: Row(children: [
+          Expanded(
+              child: InkWell(
+            onTap: _showVoiceList,
+            borderRadius: BorderRadius.circular(10),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('语音声线',
+                        style:
+                            TextStyle(color: Color(0xFFB1CCB9), fontSize: 11)),
+                    const SizedBox(height: 3),
+                    ValueListenableBuilder<String>(
+                      valueListenable: Voice.instance.label,
+                      builder: (_, label, __) => Text(label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Color(0xFFFFE1A8),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600)),
+                    ),
+                  ]),
+            ),
+          )),
+          IconButton(
+              tooltip: '换一个',
+              onPressed: Voice.instance.cycleNext,
+              icon: const Icon(Icons.shuffle_rounded, size: 19)),
+          TextButton(
+            onPressed: Voice.instance.preview,
+            style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFEAC983),
+                minimumSize: const Size(44, 44)),
+            child: const Text('试听'),
           ),
-          Text(
-            Voice.instance.currentLabel,
-            style: GoogleFonts.notoSansSc(
-                color: Colors.white70, fontSize: 13),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () async {
-                    Sfx.instance.click();
-                    await Voice.instance.cycleNext();
-                    if (mounted) setState(() {});
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFE8D5A3),
-                    side: const BorderSide(color: Color(0x66C9A227)),
-                  ),
-                  child: Text('换一个',
-                      style: GoogleFonts.notoSansSc(fontWeight: FontWeight.w600)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: () => _showVoiceList(),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFE8D5A3),
-                    side: const BorderSide(color: Color(0x66C9A227)),
-                  ),
-                  child: Text('选声线',
-                      style: GoogleFonts.notoSansSc(fontWeight: FontWeight.w600)),
-                ),
-              ),
-            ],
-          ),
-        ],
+          TextButton(
+              onPressed: _showVoiceList,
+              style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFEAC983),
+                  minimumSize: const Size(52, 44)),
+              child: const Text('选声线')),
+        ]),
       ),
     );
   }
 
   Future<void> _showVoiceList() async {
     Sfx.instance.click();
+    await Voice.instance.init();
     await Voice.instance.refreshVoices();
     if (!mounted) return;
     final list = Voice.instance.voices;
@@ -702,7 +819,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                 children: [
                   Expanded(
                     child: Text('选择语音声线',
-                        style: GoogleFonts.notoSansSc(
+                        style: TextStyle(
                           color: const Color(0xFFC9A227),
                           fontWeight: FontWeight.w700,
                           fontSize: 16,
@@ -721,7 +838,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                 itemCount: list.length,
                 itemBuilder: (_, i) {
                   final v = list[i];
-                  final selected = (LocalPrefs.instance.ttsVoiceKey.isNotEmpty &&
+                  final selected = (LocalPrefs
+                              .instance.ttsVoiceKey.isNotEmpty &&
                           v['key'] == LocalPrefs.instance.ttsVoiceKey) ||
                       v['name'] == LocalPrefs.instance.ttsVoiceName ||
                       ((v['identifier'] ?? '').isNotEmpty &&
@@ -730,10 +848,9 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                     dense: true,
                     title: Text(
                       v['label'] ?? v['name'] ?? '',
-                      style: GoogleFonts.notoSansSc(
-                        color: selected
-                            ? const Color(0xFFC9A227)
-                            : Colors.white,
+                      style: TextStyle(
+                        color:
+                            selected ? const Color(0xFFC9A227) : Colors.white,
                         fontSize: 14,
                       ),
                     ),
@@ -757,14 +874,30 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   }
 
   Widget _field(TextEditingController c, String label, String hint) {
-    final numeric =
-        label.contains('筹码') || label.contains('盲') || label.contains('加注');
+    final numeric = c == _chipsCtrl || c == _bbCtrl || c == _maxRaiseCtrl;
+    final roomCode = c == _roomCtrl;
     return TextField(
       controller: c,
-      style: GoogleFonts.notoSansSc(color: Colors.white),
+      readOnly: _busy,
+      autocorrect: false,
+      textCapitalization:
+          roomCode ? TextCapitalization.characters : TextCapitalization.none,
+      textInputAction: roomCode ? TextInputAction.go : TextInputAction.done,
+      onSubmitted: roomCode ? (_) => _join() : null,
+      onChanged: numeric ? (_) => setState(() {}) : null,
+      style: TextStyle(color: Colors.white),
       keyboardType: numeric ? TextInputType.number : TextInputType.text,
-      inputFormatters:
-          numeric ? [FilteringTextInputFormatter.digitsOnly] : null,
+      inputFormatters: numeric
+          ? [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6)
+            ]
+          : roomCode
+              ? [
+                  FilteringTextInputFormatter.allow(RegExp('[a-zA-Z0-9]')),
+                  LengthLimitingTextInputFormatter(6)
+                ]
+              : [LengthLimitingTextInputFormatter(12)],
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,

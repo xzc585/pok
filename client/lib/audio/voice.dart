@@ -50,7 +50,7 @@ class Voice {
   bool _ready = false;
   String? _last;
 
-  String currentLabel = '系统声线';
+  final label = ValueNotifier<String>('系统声线');
   List<Map<String, String>> voices = [];
   ChatVoiceMeta? _profile;
 
@@ -67,7 +67,14 @@ class Voice {
     RegExp(r'kangkang|康康', caseSensitive: false): ['康康（男声）', 'male'],
   };
 
-  Future<void> init() async {
+  Future<void>? _initializing;
+
+  Future<void> init() {
+    if (_ready) return Future.value();
+    return _initializing ??= _initialize().whenComplete(() => _initializing = null);
+  }
+
+  Future<void> _initialize() async {
     try {
       await _tts.setLanguage('zh-CN');
       await _tts.setSpeechRate(0.92);
@@ -268,7 +275,7 @@ class Voice {
           OfflineVoiceEngine.instance.isBuiltinKey(v['key']));
 
   Future<void> setVoice(Map<String, String> voice, {bool persist = true}) async {
-    currentLabel = voice['label'] ?? voice['name'] ?? '声线';
+    label.value = voice['label'] ?? voice['name'] ?? '声线';
     _profile = ChatVoiceMeta(
       key: voice['key'],
       name: voice['name'],
@@ -308,6 +315,7 @@ class Voice {
   ChatVoiceMeta? getChatVoice() => _profile;
 
   Future<void> cycleNext() async {
+    await init();
     if (voices.isEmpty) await refreshVoices();
     if (voices.isEmpty) return;
     final cur = LocalPrefs.instance.ttsVoiceKey;

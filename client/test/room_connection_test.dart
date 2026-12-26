@@ -14,8 +14,37 @@ void main() {
   late WebSocket socket;
   late int handshakes;
   late bool rejectNext;
+  late bool replyToPing;
+  late int pings;
 
   void reply(JsonMap data) => socket.add(jsonEncode(data));
+
+  Future<void> waitUntil(bool Function() ready) async {
+    final done = Completer<void>();
+    void check() {
+      if (ready() && !done.isCompleted) done.complete();
+    }
+
+    client.addListener(check);
+    try {
+      check();
+      await done.future.timeout(const Duration(seconds: 2));
+    } finally {
+      client.removeListener(check);
+    }
+  }
+
+  void replyRoom({bool spectating = false, String code = 'ABCD'}) {
+    reply({
+      'type': 'room_state',
+      'state': {
+        'roomCode': code,
+        'hostId': 'p1',
+        'phase': 'waiting',
+        'isSpectator': spectating,
+      },
+    });
+  }
 
   Future<void> requestJoin(String code) async {
     final incoming = requests.stream.first;
@@ -30,16 +59,9 @@ void main() {
     await requestJoin('ABCD');
     final done = client.waitForRoom();
     reply({'type': 'joined', 'playerId': 'p1'});
-    reply({
-      'type': 'room_state',
-      'state': {
-        'roomCode': 'ABCD',
-        'hostId': 'p1',
-        'phase': 'waiting',
-        'isSpectator': spectating,
-      },
-    });
+    replyRoom(spectating: spectating);
     await done;
+    expect(client.roomReady, isTrue);
     expect(client.room?.roomCode, 'ABCD');
     expect(client.playerId, 'p1');
   }
@@ -53,6 +75,8 @@ void main() {
     host = '127.0.0.1:${server.port}';
     handshakes = 0;
     rejectNext = false;
+    replyToPing = true;
+    pings = 0;
     server.listen((request) async {
       handshakes++;
       if (rejectNext) {
@@ -61,9 +85,16 @@ void main() {
         await request.response.close();
         return;
       }
-      socket = await WebSocketTransformer.upgrade(request);
-      socket
-          .listen((raw) => requests.add(jsonDecode(raw as String) as JsonMap));
+      final peer = socket = await WebSocketTransformer.upgrade(request);
+      peer.listen((raw) {
+        final msg = jsonDecode(raw as String) as JsonMap;
+        if (msg['type'] == 'ping') {
+          pings++;
+          if (replyToPing) peer.add(jsonEncode({'type': 'pong'}));
+          return;
+        }
+        requests.add(msg);
+      });
     });
   });
 
@@ -86,17 +117,22 @@ void main() {
     expect(message['roomCode'], 'ABCD');
     expect(message['name'], '小明');
     expect(message['force'], isFalse);
+    replyRoom();
+    await waitUntil(() => client.roomReady && !client.connecting);
   });
 
   test('观战断线按原房号恢复观战，不占座', () async {
     await enter(spectating: true);
     await client.disconnect(keepSession: true, stopAutoReconnect: false);
     final restored = requests.stream.first;
-    await client.tryAutoReconnect();
+    final reconnect = client.tryAutoReconnect();
     final message = await restored.timeout(const Duration(seconds: 2));
     expect(message['type'], 'join_room');
     expect(message['roomCode'], 'ABCD');
     expect(message['spectate'], isTrue);
+    replyRoom(spectating: true);
+    await reconnect;
+    expect(client.roomReady, isTrue);
   });
 
   test('主动离开后重连只刷新大厅，保留预填房号', () async {
@@ -146,8 +182,12 @@ void main() {
     client.clearError();
     await requestJoin('ABCD');
     final conflict = client.waitForRoom();
+    reply({'type': 'joined', 'roomCode': 'BAD1', 'playerId': 'stale'});
+    replyRoom(code: 'BAD1');
     reply({'type': 'reconnect_conflict', 'roomCode': 'ABCD', 'name': '小明'});
     await conflict.timeout(const Duration(seconds: 2));
+    expect(client.room, isNull);
+    expect(client.playerId, isNull);
     expect(client.lastError, isNull);
     expect(client.reconnectConflict?.roomCode, 'ABCD');
     client.clearReconnectConflict();
@@ -163,5 +203,144 @@ void main() {
     );
     await socket.close();
     await result;
+  });
+
+  test('已在线时主动换连接，等对应房间状态后才启用牌桌，不重复握手', () async {
+    await enter();
+    LocalPrefs.instance.nickname = '后来修改的昵称';
+    final incoming = requests.stream.first;
+    final retry = client.manualReconnect();
+    expect(client.connecting, isTrue);
+    expect(client.roomReady, isFalse);
+    expect(client.manualReconnect(), same(retry));
+    final message = await incoming.timeout(const Duration(seconds: 2));
+    expect(message['type'], 'reconnect');
+    expect(message['name'], '小明');
+    expect(message['force'], isFalse);
+    expect(handshakes, 2);
+    replyRoom(code: 'WRONG');
+    reply({'type': 'reconnected', 'playerId': 'p2'});
+    await waitUntil(() => client.playerId == 'p2');
+    expect(client.connected, isTrue);
+    expect(client.roomReady, isFalse);
+    expect(client.connecting, isTrue);
+    final next = requests.stream.first;
+    client.action('fold');
+    replyRoom();
+    await retry.timeout(const Duration(seconds: 2));
+    expect(client.connecting, isFalse);
+    expect(client.roomReady, isTrue);
+    expect(client.connectionError, isNull);
+    client.action('check');
+    expect((await next.timeout(const Duration(seconds: 2)))['action'], 'check');
+  });
+
+  test('手动连接立即打断断线退避，取消原定重试', () async {
+    await client.connect(host);
+    final listing = requests.stream.first;
+    client.listRooms();
+    await listing.timeout(const Duration(seconds: 2));
+    await socket.close();
+    await waitUntil(() => !client.connected);
+    final next = requests.stream.first;
+    await client.manualReconnect().timeout(const Duration(milliseconds: 900));
+    expect(
+        (await next.timeout(const Duration(seconds: 2)))['type'], 'list_rooms');
+    expect(client.connected, isTrue);
+    expect(client.connectionError, isNull);
+    expect(handshakes, 2);
+    await Future<void>.delayed(const Duration(milliseconds: 1100));
+    expect(handshakes, 2);
+  });
+
+  for (final kind in ['error', 'reconnect_conflict']) {
+    test('恢复被拒 $kind，保留离线牌局，不请求顶号', () async {
+      await enter();
+      final incoming = requests.stream.first;
+      final retry = client.manualReconnect();
+      final message = await incoming.timeout(const Duration(seconds: 2));
+      expect(message['force'], isFalse);
+      reply({'type': kind, 'message': '房间已解散'});
+      await retry.timeout(const Duration(seconds: 2));
+      expect(client.connected, isTrue);
+      expect(client.roomReady, isFalse);
+      expect(client.connecting, isFalse);
+      expect(client.room?.roomCode, 'ABCD');
+      expect(client.connectionError, contains('大厅'));
+      expect(client.reconnectConflict, isNull);
+      expect(client.lastError, isNull);
+      final next = requests.stream.first;
+      client.leaveRoom();
+      expect((await next.timeout(const Duration(seconds: 2)))['type'],
+          'leave_room');
+      expect(client.connectionError, isNull);
+    });
+  }
+
+  test('恢复中主动离房，忽略迟到的确认和状态', () async {
+    await enter();
+    final incoming = requests.stream.first;
+    final retry = client.manualReconnect();
+    await incoming.timeout(const Duration(seconds: 2));
+    final left = requests.stream.first;
+    client.leaveRoom();
+    await retry.timeout(const Duration(seconds: 2));
+    expect(
+        (await left.timeout(const Duration(seconds: 2)))['type'], 'leave_room');
+    reply({'type': 'reconnected', 'playerId': 'p2'});
+    replyRoom();
+    client.listRooms();
+    reply({'type': 'room_list', 'rooms': []});
+    await waitUntil(() => !client.roomListLoading);
+    expect(client.playerId, isNull);
+    expect(client.room, isNull);
+    expect(client.roomReady, isFalse);
+    expect(client.connecting, isFalse);
+  });
+
+  test('连接成功但房间未响应，超时后不会沿用旧状态', () async {
+    client.dispose();
+    client = PokClient(roomRestoreTimeout: const Duration(milliseconds: 250))
+      ..autoReconnect = false;
+    await enter();
+    final incoming = requests.stream.first;
+    final retry = client.manualReconnect();
+    await incoming.timeout(const Duration(seconds: 2));
+    await retry.timeout(const Duration(seconds: 2));
+    expect(client.roomReady, isFalse);
+    expect(client.connected, isFalse);
+    expect(client.connecting, isFalse);
+    expect(client.connectionError, contains('恢复房间超时'));
+  });
+
+  test('心跳不重绘牌桌，单次丢包不重连，连续静默才判掉线', () async {
+    client.dispose();
+    client = PokClient(heartbeatInterval: const Duration(milliseconds: 100))
+      ..autoReconnect = false;
+    await enter();
+    final measured = Completer<void>();
+    void onLatency() {
+      if (client.latencyMs != null && !measured.isCompleted) {
+        measured.complete();
+      }
+    }
+
+    client.latency.addListener(onLatency);
+    onLatency();
+    await measured.future.timeout(const Duration(seconds: 2));
+    expect(client.latencyMs, greaterThanOrEqualTo(0));
+    var notifications = 0;
+    client.addListener(() => notifications++);
+    replyToPing = false;
+    await Future<void>.delayed(const Duration(milliseconds: 160));
+    expect(client.connected, isTrue);
+    expect(notifications, 0);
+    expect(handshakes, 1);
+    replyRoom();
+    await waitUntil(() => !client.connected);
+    expect(client.roomReady, isFalse);
+    expect(client.latencyMs, isNull);
+    expect(client.connectionError, contains('未响应'));
+    expect(pings, greaterThanOrEqualTo(5));
   });
 }

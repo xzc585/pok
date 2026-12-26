@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { test, type TestContext } from 'node:test';
+import { WebSocket } from 'ws';
+import type { ClientMessage, CreateRoomOptions, RoomStatePayload, ServerMessage } from '../protocol.js';
+import { RoomManager } from './RoomManager.js';
+
+// 通过真实消息入口测试房间，模拟 WebSocket 和时钟，不依赖网络或实际等待。
+class Peer extends EventEmitter {
+  readyState: number = WebSocket.OPEN;
+  states: RoomStatePayload[] = [];
+  results = 0;
+
+  constructor(manager: RoomManager) {
+    super();
+    manager.attach(this as unknown as WebSocket);
+  }
+
+  send(raw: string) {
+    const msg: ServerMessage = JSON.parse(raw);
+    if (msg.type === 'room_state') this.states.push(msg.state);
+    if (msg.type === 'hand_result') this.results++;
+    if (msg.type === 'error') assert.fail(msg.message);
+  }
+
+  request(msg: ClientMessage) {
+    this.emit('message', JSON.stringify(msg));
+  }
+
+  close() {
+    this.readyState = WebSocket.CLOSED;
+    this.emit('close');
+  }
+
+  get state() {
+    return this.states[this.states.length - 1];
+  }
+}
+
+function setup(t: TestContext, options: CreateRoomOptions = {}) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const manager = new RoomManager();
+  const a = new Peer(manager);
+  const b = new Peer(manager);
+  a.request({ type: 'create_room', name: 'A', ...options });
+  const { roomCode } = a.state;
+  b.request({ type: 'join_room', name: 'B', roomCode });
+  a.states.length = b.states.length = 0;
+  a.request({ type: 'start_game' });
+  assert.equal(a.states.length, 1);
+  assert.equal(b.states.length, 1);
+  assert.equal(a.state.currentSeat, 0);
+  assert.equal(a.state.actionDeadline, Date.now() + 30_000);
+  function reconnect(name: string) {
+    const peer = new Peer(manager);
+    peer.request({ type: 'reconnect', name, roomCode });
+    assert.equal(peer.states.length, 1);
+    return peer;
+  }
+  return { a, b, reconnect, tick: (ms: number) => t.mock.timers.tick(ms) };
+}
+
+test('等待开局时房主断线满 5 分钟，留桌玩家立即收到房主移交和空座', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const manager = new RoomManager();
+  const a = new Peer(manager);
+  const b = new Peer(manager);
+  a.request({ type: 'create_room', name: 'A' });
+  b.request({ type: 'join_room', name: 'B', roomCode: a.state.roomCode });
+  const previousHost = a.state.hostId;
+  a.close();
+  t.mock.timers.tick(299_999);
+  assert.equal(b.state.hostId, previousHost);
+  assert.equal(b.state.seats.length, 2);
+  const count = b.states.length;
+  t.mock.timers.tick(1);
+  assert.equal(b.states.length, count + 1);
+  assert.equal(b.state.seats.length, 1);
+  assert.equal(b.state.seats[0].name, 'B');
+  assert.equal(b.state.hostId, b.state.seats[0].id);
+});
+
+test('当前行动位断线保留时限，回座后可在原截止前继续行动', (t) => {
+  const { a, b, reconnect, tick } = setup(t);
+  const deadline = a.state.actionDeadline;
+  tick(5_000);
+  a.close();
+  assert.equal(b.state.seats[0].connected, false);
+  assert.equal(b.state.seats[0].folded, false);
+  assert.equal(b.state.actionDeadline, deadline);
+  tick(24_999);
+  const back = reconnect('A');
+  assert.equal(back.state.actionDeadline, deadline);
+  assert.ok(back.state.legalActions?.call);
+  assert.deepEqual(back.state.seats[0].holeCards, a.state.seats[0].holeCards);
+  assert.equal(b.state.seats[0].holeCards, undefined);
+  back.request({ type: 'action', action: 'call' });
+  tick(1);
+  assert.equal(back.states.length, 2);
+  assert.equal(b.states.length, 4);
+  assert.equal(b.state.currentSeat, 1);
+  assert.equal(b.state.actionDeadline, Date.now() + 29_999);
+  assert.ok(b.state.legalActions?.check);
+});
+
+test('面对下注断线，原倒计时归零才弃牌并只结算一次', (t) => {
+  const { a, b, tick } = setup(t);
+  tick(27_000);
+  a.close();
+  tick(2_999);
+  assert.equal(b.state.phase, 'preflop');
+  assert.equal(b.state.currentSeat, 0);
+  tick(1);
+  assert.equal(b.state.phase, 'hand_over');
+  assert.equal(b.state.seats[0].folded, true);
+  assert.equal(b.state.actionDeadline, null);
+  assert.ok(b.state.awaitingReady);
+  assert.equal(b.results, 1);
+});
+
+test('可以过牌时断线不立刻过牌，到期后离线玩家下轮只有 8 秒', (t) => {
+  const { a, b, tick } = setup(t);
+  a.request({ type: 'action', action: 'call' });
+  assert.ok(b.state.legalActions?.check);
+  tick(2_000);
+  b.close();
+  tick(27_999);
+  assert.equal(a.state.phase, 'preflop');
+  tick(1);
+  assert.equal(a.state.phase, 'flop');
+  assert.equal(a.state.currentSeat, 1);
+  assert.equal(a.state.actionTimeoutSec, 8);
+  assert.equal(a.state.actionDeadline, Date.now() + 8_000);
+  tick(8_000);
+  assert.equal(a.state.seats[1].lastAction, 'check');
+  assert.equal(a.state.currentSeat, 0);
+  assert.equal(a.state.actionTimeoutSec, 30);
+});
+
+test('行动轮开始时已离线，回座不延长 8 秒，下一轮恢复 30 秒', (t) => {
+  const { a, b, reconnect, tick } = setup(t);
+  b.close();
+  a.request({ type: 'action', action: 'call' });
+  const deadline = Date.now() + 8_000;
+  assert.equal(a.state.actionDeadline, deadline);
+  tick(5_000);
+  const back = reconnect('B');
+  assert.equal(back.state.actionDeadline, deadline);
+  assert.equal(back.state.actionTimeoutSec, 8);
+  tick(3_000);
+  assert.equal(back.state.phase, 'flop');
+  assert.equal(back.state.currentSeat, 1);
+  assert.equal(back.state.actionDeadline, Date.now() + 30_000);
+  assert.equal(back.states.length, 2);
+});
+
+test('主动离席仍立即弃牌并清理座位及计时器', (t) => {
+  const { a, b, tick } = setup(t);
+  a.request({ type: 'leave_room' });
+  assert.equal(b.state.phase, 'hand_over');
+  assert.equal(b.state.seats.length, 1);
+  assert.equal(b.state.actionDeadline, null);
+  const count = b.states.length;
+  tick(30_000);
+  assert.equal(b.states.length, count);
+  assert.equal(b.results, 1);
+});
+
+test('表决期间未投票就断线，默认继续，仍能正常完成表决', (t) => {
+  // 固定洗牌顺序，双方盲注和跟注后全下，保证不是平局。
+  t.mock.method(Math, 'random', () => 0.99);
+  const { a, b } = setup(t, { startingChips: 100, bigBlind: 100 });
+  a.request({ type: 'action', action: 'call' });
+  assert.equal(a.state.sessionEnded, true);
+  const count = a.states.length;
+  b.close();
+  assert.equal(a.states.length, count + 1);
+  assert.equal(a.state.sessionVotes.find((v) => v.seat === 1)?.choice, 'continue');
+  a.request({ type: 'session_choice', choice: 'continue' });
+  assert.equal(a.state.sessionEnded, false);
+  assert.equal(a.state.awaitingReady, true);
+});
+
+test('机器人回合无真人倒计时，切回真人时只广播一次带时限的状态', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  t.mock.method(Math, 'random', () => 0.99); // 大盲和翻牌圈均过牌
+  const a = new Peer(new RoomManager());
+  a.request({ type: 'create_room', name: 'A' });
+  a.request({ type: 'add_bot' });
+  a.request({ type: 'start_game' });
+  a.states.length = 0;
+  a.request({ type: 'action', action: 'call' });
+  assert.equal(a.state.actionDeadline, null);
+  t.mock.timers.tick(2_000);
+  assert.equal(a.state.phase, 'flop');
+  assert.equal(a.state.actionDeadline, null);
+  t.mock.timers.tick(2_000);
+  assert.equal(a.state.currentSeat, 0);
+  assert.equal(a.state.actionDeadline, Date.now() + 30_000);
+  assert.equal(a.states.length, 3);
+});

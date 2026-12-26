@@ -12,7 +12,13 @@ class LocalPrefs {
   File? _file;
   Map<String, dynamic> _data = {};
 
-  Future<void> load() async {
+  Future<void>? _loading;
+  Future<void>? _writing;
+  bool _dirty = false;
+
+  Future<void> load() => _loading ??= _load();
+
+  Future<void> _load() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
       _file = File(p.join(dir.path, 'pok_prefs.json'));
@@ -30,7 +36,13 @@ class LocalPrefs {
     }
   }
 
-  Future<void> _save() async {
+  // 合并同一轮字段写入，避免两个写入同时截断偏好文件。
+  Future<void> _save() {
+    _dirty = true;
+    return _writing ??= Future.microtask(_flush);
+  }
+
+  Future<void> _flush() async {
     try {
       _file ??= File(
         p.join(
@@ -38,8 +50,15 @@ class LocalPrefs {
           'pok_prefs.json',
         ),
       );
-      await _file!.writeAsString(jsonEncode(_data));
-    } catch (_) {}
+      while (_dirty) {
+        _dirty = false;
+        await _file!.writeAsString(jsonEncode(_data));
+      }
+    } catch (_) {
+      // 目录不可写时仍保留当前会话的偏好。
+    } finally {
+      _writing = null;
+    }
   }
 
   Future<Directory> _docsDir() async => getApplicationDocumentsDirectory();
@@ -51,12 +70,14 @@ class LocalPrefs {
 
   String get nickname => (_data['nickname'] as String?)?.trim() ?? '';
   set nickname(String v) {
+    if (nickname == v.trim()) return;
     _data['nickname'] = v.trim();
     _save();
   }
 
   String get lastRoomCode => (_data['lastRoomCode'] as String?)?.trim() ?? '';
   set lastRoomCode(String v) {
+    if (lastRoomCode == v.trim().toUpperCase()) return;
     _data['lastRoomCode'] = v.trim().toUpperCase();
     _save();
   }
@@ -68,6 +89,7 @@ class LocalPrefs {
   }
 
   set avatarId(int? v) {
+    if (avatarId == v) return;
     if (v == null) {
       _data.remove('avatarId');
     } else {

@@ -53,8 +53,8 @@ class PlayerAvatar extends StatelessWidget {
     final color = Color(avatarColors[id].value);
     final url = avatarFullUrl(avatarUrl);
     final local = localPath;
-    final hasLocal =
-        local != null && local.isNotEmpty && File(local).existsSync();
+    final hasLocal = local != null && local.isNotEmpty;
+    final pixels = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
     final fallback = Icon(
       _icons[id % _icons.length],
       color: Colors.white,
@@ -64,6 +64,7 @@ class PlayerAvatar extends StatelessWidget {
     if (hasLocal) {
       face = Image.file(
         File(local),
+        cacheWidth: pixels,
         fit: BoxFit.cover,
         width: size,
         height: size,
@@ -72,6 +73,7 @@ class PlayerAvatar extends StatelessWidget {
     } else if (url.isNotEmpty) {
       face = Image.network(
         url,
+        cacheWidth: pixels,
         fit: BoxFit.cover,
         width: size,
         height: size,

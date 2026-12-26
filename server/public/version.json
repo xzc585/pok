@@ -1,9 +1,9 @@
 {
   "force": false,
-  "versionName": "1.4.11",
-  "versionCode": 19,
-  "sizeBytes": 59839196,
-  "sha256": "ccd606e42754d0f1550fa9d12649302349ef8cacaa3952f3d35f3f4dd66db697",
-  "notes": "安装包缩小约 46%。断线后会继续尝试重连，观战也能恢复。修复进房失败后重复提示超时的问题。大厅底部新增检查更新，支持取消下载和安装包校验。",
-  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=19"
+  "versionName": "1.4.12",
+  "versionCode": 20,
+  "sizeBytes": 59840224,
+  "sha256": "c0cc3568351fa95126fb00db6a38379a2b55a246a89988de6f90cd196d50d130",
+  "notes": "大厅和牌桌可手动重连，行动中掉线保留剩余时间。新增开房预设、输入房号观战、最佳五张高亮和快捷加注，优化翻牌动画与操作反馈。",
+  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=20"
 }

@@ -140,46 +140,40 @@ describe('PokerEngine', () => {
     assert.equal(e.communityCards.length, 3);
   });
 
-  it('raise vs short stack: short calls all chips, uncalled refunded, runout showdown', () => {
-    const e = new PokerEngine();
-    e.maxRaiseSize = 200;
-    const rich = makePlayer(0, 'Rich');
-    const poor = makePlayer(1, 'Poor');
-    rich.chips = 1000;
-    poor.chips = 60;
-    e.seats = [rich, poor];
-    e.startHand();
-    e.applyAction(e.currentSeat!, 'call');
-    e.applyAction(e.currentSeat!, 'check');
-    assert.equal(e.phase, 'flop');
+  for (const shortWins of [false, true]) {
+    it(`refunds uncalled chips when the short stack ${shortWins ? 'wins' : 'loses'} at showdown`, (t) => {
+      // 保持牌堆原顺序，先发 AK 和 QJ，公共牌为 98753，均为梅花。
+      t.mock.method(Math, 'random', () => 0.99);
+      const e = new PokerEngine();
+      e.maxRaiseSize = 200;
+      const rich = makePlayer(0, 'Rich');
+      const poor = makePlayer(1, 'Poor');
+      rich.chips = 1000;
+      poor.chips = 60;
+      e.seats = [rich, poor];
+      e.startHand();
+      if (shortWins) [rich.holeCards, poor.holeCards] = [poor.holeCards, rich.holeCards];
+      e.applyAction(e.currentSeat!, 'call');
+      e.applyAction(e.currentSeat!, 'check');
+      assert.equal(e.phase, 'flop');
 
-    const richSeat = e.seats.find((p) => p.name === 'Rich')!.seat;
-    const poorSeat = e.seats.find((p) => p.name === 'Poor')!.seat;
+      if (e.currentSeat === poor.seat) e.applyAction(poor.seat, 'check');
+      assert.equal(e.currentSeat, rich.seat);
+      const legal = e.getLegalActions(rich.seat)!;
+      assert.equal(legal.raise, true);
+      assert.ok(legal.maxRaise > poor.chips);
+      assert.ok(e.applyAction(rich.seat, 'raise', legal.maxRaise).ok);
+      const shortLegal = e.getLegalActions(poor.seat)!;
+      assert.equal(shortLegal.call, true);
+      assert.equal(shortLegal.callAmount, poor.chips);
+      assert.ok(e.applyAction(poor.seat, 'call').ok);
 
-    if (e.currentSeat === poorSeat) {
-      e.applyAction(poorSeat, 'check');
-    }
-    assert.equal(e.currentSeat, richSeat);
-    const legal = e.getLegalActions(richSeat)!;
-    assert.equal(legal.raise, true);
-    const raiseTo = legal.maxRaise;
-    const richChipsBefore = e.seats.find((p) => p.seat === richSeat)!.chips;
-    e.applyAction(richSeat, 'raise', raiseTo);
-
-    const poorChips = e.seats.find((p) => p.seat === poorSeat)!.chips;
-    const shortLegal = e.getLegalActions(poorSeat)!;
-    assert.equal(shortLegal.call, true);
-    assert.equal(shortLegal.callAmount, poorChips);
-    e.applyAction(poorSeat, 'call');
-
-    assert.equal(e.phase, 'hand_over');
-    assert.ok(e.lastResult);
-    assert.equal(e.communityCards.length, 5);
-
-    const richP = e.seats.find((p) => p.name === 'Rich')!;
-    const poorP = e.seats.find((p) => p.name === 'Poor')!;
-    assert.equal(poorP.chips, 0);
-    assert.ok(richP.chips >= richChipsBefore - poorChips - 1);
-    void raiseTo;
-  });
+      assert.equal(e.phase, 'hand_over');
+      assert.ok(e.lastResult);
+      assert.equal(e.communityCards.length, 5);
+      assert.equal(e.lastResult.pot, 120);
+      assert.equal(poor.chips, shortWins ? 120 : 0);
+      assert.equal(rich.chips, shortWins ? 940 : 1060);
+    });
+  }
 });

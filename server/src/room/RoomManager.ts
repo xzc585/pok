@@ -66,15 +66,14 @@ interface Room {
   chat: ChatMessage[];
   botTimers: NodeJS.Timeout[];
   nextHandTimer: NodeJS.Timeout | null;
-  actionTimeout: NodeJS.Timeout | null;
+  /** 由行动轮次持有。断线和回座均不改变该轮的时限。 */
+  actionClock: { timer: NodeJS.Timeout; deadline: number; durationMs: number } | null;
   /** seat -> timer to remove disconnected player in waiting */
   disconnectTimers: Map<number, NodeJS.Timeout>;
   /** 局间准备座位 */
   readySeats: Set<number>;
   /** 断线玩家自动准备定时器 */
   autoReadyTimer: NodeJS.Timeout | null;
-  /** 当前行动截止时间 */
-  actionDeadline: number | null;
   /** 全员离线后的销毁定时器 */
   emptyOnlineTimer: NodeJS.Timeout | null;
   /**
@@ -382,11 +381,10 @@ export class RoomManager {
       chat: [],
       botTimers: [],
       nextHandTimer: null,
-      actionTimeout: null,
+      actionClock: null,
       disconnectTimers: new Map(),
       readySeats: new Set(),
       autoReadyTimer: null,
-      actionDeadline: null,
       emptyOnlineTimer: null,
       sessionEnded: false,
       sessionEndedBy: null,
@@ -841,11 +839,6 @@ export class RoomManager {
     });
     this.broadcastAll(room);
     this.refreshEmptyOnlineWatch(room);
-
-    if (room.engine.currentSeat === seat) {
-      this.scheduleBots(room);
-      this.scheduleHumanTimeout(room);
-    }
   }
 
   /** soft=false means disconnect (keep seat); soft=true means voluntary leave */
@@ -895,7 +888,7 @@ export class RoomManager {
       if (midHand) {
         this.voluntaryLeaveMidHand(room, seat, p);
       } else {
-        this.removeSeat(room, seat, true);
+        this.removeSeat(room, seat);
       }
       return;
     }
@@ -906,24 +899,8 @@ export class RoomManager {
     if (room.sessionEnded && !room.sessionVotes.has(seat)) {
       room.sessionVotes.set(seat, 'continue');
       this.resolveSessionVotes(room);
-    }
-    if (
-      room.engine.phase !== 'waiting' &&
-      room.engine.phase !== 'hand_over' &&
-      room.engine.currentSeat === seat &&
-      !p.folded
-    ) {
-      const legal = room.engine.getLegalActions(seat);
-      let acted = false;
-      if (legal?.check) {
-        acted = room.engine.applyAction(seat, 'check').ok;
-      } else if (legal) {
-        acted = room.engine.applyAction(seat, 'fold').ok;
-      }
-      // legal 为空时勿盲调 afterAction，避免异常推进牌局
-      if (acted) this.afterAction(room);
-      else this.broadcastAll(room);
     } else {
+      // 意外断线只更新在线状态，仍由原定时器到期后过牌或弃牌。
       this.broadcastAll(room);
     }
 
@@ -935,7 +912,7 @@ export class RoomManager {
       const still = room.engine.seats.find((s) => s.seat === seat);
       if (still && !still.connected && !still.isBot) {
         if (room.engine.phase === 'waiting' || room.engine.phase === 'hand_over') {
-          this.removeSeat(room, seat, false);
+          this.removeSeat(room, seat);
         }
       }
     }, RECONNECT_GRACE_MS);
@@ -1054,7 +1031,7 @@ export class RoomManager {
     }
   }
 
-  private removeSeat(room: Room, seat: number, broadcast: boolean): void {
+  private removeSeat(room: Room, seat: number): void {
     const p = room.engine.seats.find((s) => s.seat === seat);
     if (!p) return;
 
@@ -1095,13 +1072,13 @@ export class RoomManager {
       if (!room.sessionEndedBy || room.sessionEndedBy === p.name) {
         room.sessionEndedBy = this.firstBrokeHumanName(room);
       }
-      if (broadcast) this.broadcastAll(room);
       this.resolveSessionVotes(room);
       this.refreshEmptyOnlineWatch(room);
       return;
     }
 
-    if (broadcast) this.broadcastAll(room);
+    // 超时释放座位也会转移房主，留桌玩家需要立即看到新的权限。
+    this.broadcastAll(room);
     this.refreshEmptyOnlineWatch(room);
   }
 
@@ -1125,15 +1102,13 @@ export class RoomManager {
     room.botTimers = [];
     if (room.nextHandTimer) clearTimeout(room.nextHandTimer);
     room.nextHandTimer = null;
-    if (room.actionTimeout) clearTimeout(room.actionTimeout);
-    room.actionTimeout = null;
+    this.clearActionClock(room);
     if (room.autoReadyTimer) clearTimeout(room.autoReadyTimer);
     room.autoReadyTimer = null;
     if (room.sessionVoteTimer) clearTimeout(room.sessionVoteTimer);
     room.sessionVoteTimer = null;
     if (room.emptyOnlineTimer) clearTimeout(room.emptyOnlineTimer);
     room.emptyOnlineTimer = null;
-    room.actionDeadline = null;
   }
 
   private pickBotName(usedNames: Set<string>, preferred?: string): string {
@@ -1322,7 +1297,6 @@ export class RoomManager {
     room.engine.currentSeat = null;
     room.engine.dealerSeat = null;
     room.engine.lastResult = null;
-    room.actionDeadline = null;
   }
 
   private clearSessionEndState(room: Room): void {
@@ -1554,7 +1528,6 @@ export class RoomManager {
   private beginHand(room: Room): void {
     this.clearTimers(room);
     room.readySeats.clear();
-    room.actionDeadline = null;
     this.clearSessionEndState(room);
     room.engine.seats = room.engine.seats.filter((p) => p.chips > 0 || !p.isBot);
     room.engine.lastResult = null;
@@ -1562,10 +1535,7 @@ export class RoomManager {
     room.engine.bigBlind = room.settings.bigBlind;
     room.engine.maxRaiseSize = room.settings.maxRaise;
     room.engine.startHand();
-    this.broadcastAll(room);
-    if (room.engine.lastResult) this.emitHandResult(room);
-    this.scheduleBots(room);
-    this.scheduleHumanTimeout(room);
+    this.afterAction(room);
   }
 
   private playerAction(
@@ -1779,14 +1749,11 @@ export class RoomManager {
   }
 
   private afterAction(room: Room): void {
-    this.clearBotTimers(room);
-    if (room.actionTimeout) {
-      clearTimeout(room.actionTimeout);
-      room.actionTimeout = null;
-    }
-    room.actionDeadline = null;
+    // 开局和每次行动后都先确定新行动位的时限，再统一发送状态。
+    this.scheduleHumanTimeout(room);
     this.broadcastAll(room);
     if (room.engine.phase === 'hand_over' && room.engine.lastResult) {
+      this.clearBotTimers(room);
       this.emitHandResult(room);
       // 先清局中离席幽灵，再判断是否有人玩破产
       this.purgeLeftMidHandSeats(room);
@@ -1798,7 +1765,6 @@ export class RoomManager {
       return;
     }
     this.scheduleBots(room);
-    this.scheduleHumanTimeout(room);
   }
 
   private emitHandResult(room: Room): void {
@@ -1849,29 +1815,26 @@ export class RoomManager {
     room.botTimers.push(timer);
   }
 
+  private clearActionClock(room: Room): void {
+    if (room.actionClock) clearTimeout(room.actionClock.timer);
+    room.actionClock = null;
+  }
+
   private scheduleHumanTimeout(room: Room): void {
-    if (room.actionTimeout) clearTimeout(room.actionTimeout);
+    this.clearActionClock(room);
     const seat = room.engine.currentSeat;
-    if (seat === null) {
-      room.actionDeadline = null;
-      return;
-    }
+    if (seat === null) return;
     const player = room.engine.seats.find((p) => p.seat === seat);
-    if (!player || player.isBot) {
-      room.actionDeadline = null;
-      return;
-    }
+    if (!player || player.isBot) return;
 
     const ms = player.connected ? ACTION_TIMEOUT_MS : ACTION_TIMEOUT_DISC_MS;
-    room.actionDeadline = Date.now() + ms;
-    this.broadcastAll(room);
-
-    room.actionTimeout = setTimeout(() => {
-      if (room.engine.currentSeat !== seat) return;
+    const deadline = Date.now() + ms;
+    const timer = setTimeout(() => {
+      if (room.actionClock?.timer !== timer || room.engine.currentSeat !== seat) return;
+      room.actionClock = null;
       const legal = room.engine.getLegalActions(seat);
       if (!legal) {
         // 状态异常：清截止时间并重广播，避免永远卡在某人行动位
-        room.actionDeadline = null;
         this.broadcastAll(room);
         return;
       }
@@ -1879,11 +1842,9 @@ export class RoomManager {
         ? room.engine.applyAction(seat, 'check')
         : room.engine.applyAction(seat, 'fold');
       if (r.ok) this.afterAction(room);
-      else {
-        room.actionDeadline = null;
-        this.broadcastAll(room);
-      }
+      else this.broadcastAll(room);
     }, ms);
+    room.actionClock = { timer, deadline, durationMs: ms };
   }
 
   private getHostRoom(client: ClientConn): Room | null {
@@ -2038,8 +1999,8 @@ export class RoomManager {
         engine.handNumber > 0,
       youReady:
         viewerSeat !== null ? room.readySeats.has(viewerSeat) : false,
-      actionDeadline: room.actionDeadline,
-      actionTimeoutSec: Math.round(ACTION_TIMEOUT_MS / 1000),
+      actionDeadline: room.actionClock?.deadline ?? null,
+      actionTimeoutSec: Math.round((room.actionClock?.durationMs ?? ACTION_TIMEOUT_MS) / 1000),
       isSpectator,
       spectatorCount: room.spectators.size,
       micOnSeats,

@@ -1,7 +1,80 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+
+/// Keep the timer local to the clock, even while other players act.
+class TurnClock extends StatefulWidget {
+  const TurnClock(
+      {super.key,
+      required this.deadline,
+      required this.seconds,
+      this.size = 32});
+  final int deadline;
+  final int seconds;
+  final double size;
+
+  @override
+  State<TurnClock> createState() => _TurnClockState();
+}
+
+class _TurnClockState extends State<TurnClock> with WidgetsBindingObserver {
+  Timer? _timer;
+
+  int get _left =>
+      max(0, widget.deadline - DateTime.now().millisecondsSinceEpoch);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _start();
+  }
+
+  @override
+  void didUpdateWidget(TurnClock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.deadline != oldWidget.deadline) _start();
+  }
+
+  void _start() {
+    _timer?.cancel();
+    if (_left == 0) return;
+    _timer = Timer.periodic(const Duration(milliseconds: 200), (timer) {
+      if (_left == 0) timer.cancel();
+      setState(() {});
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _start();
+      setState(() {});
+    } else {
+      _timer?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final left = _left;
+    final total = max(widget.seconds, 1);
+    return RepaintBoundary(
+        child: CountdownRing(
+      progress: left / (total * 1000),
+      secondsLeft: min(total, (left / 1000).ceil()),
+      size: widget.size,
+    ));
+  }
+}
 
 class CountdownRing extends StatelessWidget {
   final double progress; // 1 -> 0
@@ -34,7 +107,8 @@ class CountdownRing extends StatelessWidget {
           ),
           Text(
             '$secondsLeft',
-            style: GoogleFonts.notoSansSc(
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
               color: color,
               fontWeight: FontWeight.w800,
               fontSize: size * 0.34,

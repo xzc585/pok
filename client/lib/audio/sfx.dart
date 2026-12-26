@@ -9,7 +9,7 @@ class Sfx {
   Sfx._();
   static final Sfx instance = Sfx._();
 
-  final AudioPlayer _player = AudioPlayer();
+  late final AudioPlayer _player = AudioPlayer();
   bool enabled = true;
 
   Future<void> play(String name) async {
