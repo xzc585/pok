@@ -103,11 +103,11 @@ const ACTION_TIMEOUT_MS = 30_000;
 const ACTION_TIMEOUT_DISC_MS = 8_000;
 
 const BOT_NAMES = [
-  '灿哥',
-  '垃圾东',
-  '垃圾扬',
-  '垃圾条',
   '资本家',
+  '土豪',
+  '庄家',
+  '投资人',
+  '大亨',
 ];
 const RECONNECT_GRACE_MS = 5 * 60 * 1000;
 /** 所有真人都不在线持续此时长后销毁房间 */

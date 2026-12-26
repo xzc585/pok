@@ -1,5 +1,5 @@
 /// 固定游戏服务器（大厅不再展示输入框）
-const String kDefaultServerHost = '81.69.249.166:8080';
+const String kDefaultServerHost = '121.4.17.252:18080';
 
 String avatarFullUrl(String? path) {
   if (path == null || path.isEmpty) return '';

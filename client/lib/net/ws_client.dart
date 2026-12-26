@@ -80,7 +80,7 @@ class PokClient extends ChangeNotifier {
       final socket = await WebSocket.connect(url).timeout(
         const Duration(seconds: 10),
         onTimeout: () =>
-            throw TimeoutException('连接超时：请确认手机网络能访问服务器 8080'),
+            throw TimeoutException('连接超时：请确认手机网络能访问服务器 18080'),
       );
       _channel = IOWebSocketChannel(socket);
       connected = true;

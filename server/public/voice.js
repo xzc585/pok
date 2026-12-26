@@ -321,7 +321,7 @@ const Voice = (() => {
         return `${location.protocol}//${location.host}`;
       }
     } catch (_) {}
-    return 'http://81.69.249.166:8080';
+    return 'http://121.4.17.252:18080';
   }
 
   function cloudUrls(text, per, rate) {

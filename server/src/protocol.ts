@@ -352,9 +352,9 @@ export type ServerMessage =
 
 /** 可选机器人昵称 */
 export const BOT_NAME_POOL = [
-  '灿哥',
-  '垃圾东',
-  '垃圾扬',
-  '垃圾条',
   '资本家',
+  '土豪',
+  '庄家',
+  '投资人',
+  '大亨',
 ] as const;

@@ -1,5 +1,5 @@
 (() => {
-  const FALLBACK_HOST = '81.69.249.166:8080';
+  const FALLBACK_HOST = '121.4.17.252:18080';
   const AVATAR_COLORS = [
     '#2E7D32', '#1565C0', '#6A1B9A', '#C62828',
     '#EF6C00', '#00838F', '#4527A0', '#558B2F',
@@ -287,7 +287,7 @@
       ws.onerror = () => {
         clearTimeout(timer);
         setConnected(false);
-        reject(new Error('连接失败，请确认能访问服务器 8080'));
+        reject(new Error('连接失败，请确认能访问服务器 18080'));
       };
       ws.onclose = () => {
         setConnected(false);

@@ -1541,7 +1541,7 @@ const Voice = (() => {
         return `${location.protocol}//${location.host}`;
       }
     } catch (_) {}
-    return 'http://81.69.249.166:8080';
+    return 'http://121.4.17.252:18080';
   }
 
   function cloudUrls(text, per, rate) {
@@ -2124,11 +2124,11 @@ window.VoiceChat = VoiceChat;
 /* ===== bot_names.js ===== */
 /** 与服务端 BOT_NAME_POOL 保持一致 */
 window.BOT_NAME_POOL = [
-  '灿哥',
-  '垃圾东',
-  '垃圾扬',
-  '垃圾条',
   '资本家',
+  '土豪',
+  '庄家',
+  '投资人',
+  '大亨',
 ];
 
 /* ===== quick_chat.js ===== */
@@ -2158,7 +2158,7 @@ window.QUICK_CHATS = QUICK_CHATS;
 
 /* ===== app.js ===== */
 (() => {
-  const FALLBACK_HOST = '81.69.249.166:8080';
+  const FALLBACK_HOST = '121.4.17.252:18080';
   const AVATAR_COLORS = [
     '#2E7D32', '#1565C0', '#6A1B9A', '#C62828',
     '#EF6C00', '#00838F', '#4527A0', '#558B2F',
@@ -2446,7 +2446,7 @@ window.QUICK_CHATS = QUICK_CHATS;
       ws.onerror = () => {
         clearTimeout(timer);
         setConnected(false);
-        reject(new Error('连接失败，请确认能访问服务器 8080'));
+        reject(new Error('连接失败，请确认能访问服务器 18080'));
       };
       ws.onclose = () => {
         setConnected(false);
