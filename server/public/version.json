@@ -1,9 +1,9 @@
 {
   "force": false,
-  "versionName": "1.4.14",
-  "versionCode": 22,
-  "sizeBytes": 60101437,
-  "sha256": "f3127e14326f790f411c993431e095cd5c92421a2ed0a951b1287535f24114ab",
-  "notes": "全新皇家同花顺开屏，可随时跳过。积分榜支持并列排名、真人筛选、查看积分明细和复制战绩。局末可看底池分配和表决进度。",
-  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=22"
+  "versionName": "1.4.15",
+  "versionCode": 23,
+  "sizeBytes": 60101517,
+  "sha256": "6790b1bb77f277fab86a5a3f30576e56bd90c6bc38654233527e61a2cb21baeb",
+  "notes": "开房可选翻前全员加注，默认仍为仅大盲。等待时可预选一次免费过牌，遇加注自动取消。加注前可看剩余筹码。修复盲注全下时牌局卡住的问题。",
+  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=23"
 }

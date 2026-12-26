@@ -28,6 +28,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   final _chipsCtrl = TextEditingController(text: '1000');
   final _bbCtrl = TextEditingController(text: '10');
   final _maxRaiseCtrl = TextEditingController(text: '200');
+  bool _allowPreflopRaise = false;
   bool _busy = false;
   bool _showAdvanced = false;
   bool _prefsReady = false;
@@ -387,7 +388,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '在线 ${r.onlineCount} · 座位 ${r.playerCount}/${r.maxSeats} · ${r.smallBlind}/${r.bigBlind} · 加注≤${r.maxRaise}',
+                      '在线 ${r.onlineCount} · 座位 ${r.playerCount}/${r.maxSeats} · 盲注 ${r.smallBlind}/${r.bigBlind}\n'
+                      '翻前${r.allowPreflopRaise ? '全员可加' : '仅大盲可加'} · 上限 ${r.maxRaise}',
                       style: TextStyle(
                           color: const Color(0xFF9BB59A), fontSize: 12),
                     ),
@@ -481,7 +483,11 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
       await _persistBeforeEnter();
       await _ensureConnected();
       widget.client.createRoom(
-          name: name, startingChips: chips, bigBlind: blind, maxRaise: cap);
+          name: name,
+          startingChips: chips,
+          bigBlind: blind,
+          maxRaise: cap,
+          allowPreflopRaise: _allowPreflopRaise);
     });
   }
 
@@ -546,6 +552,43 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
             })),
           ],
         ]),
+        const SizedBox(height: 14),
+        Row(children: [
+          const Text('翻前加注',
+              style: TextStyle(color: Color(0xFFD0E4DB), fontSize: 13)),
+          const SizedBox(width: 10),
+          for (final all in [false, true]) ...[
+            if (all) const SizedBox(width: 6),
+            Expanded(
+              child: Semantics(
+                selected: _allowPreflopRaise == all,
+                child: TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _allowPreflopRaise = all);
+                        },
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    backgroundColor: _allowPreflopRaise == all
+                        ? const Color(0xFF255844)
+                        : const Color(0x551F423A),
+                    foregroundColor: _allowPreflopRaise == all
+                        ? const Color(0xFFA3F4CA)
+                        : Colors.white70,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: FittedBox(
+                      child: Text(all ? '全员可加' : '仅大盲',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 13))),
+                ),
+              ),
+            ),
+          ],
+        ]),
         AnimatedSize(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
@@ -568,7 +611,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 14),
           child: Text(
-              '筹码 ${_chipsCtrl.text}   ·   盲注 ${bb ~/ 2}/$bb   ·   加注上限 ${_maxRaiseCtrl.text}',
+              '筹码 ${_chipsCtrl.text}   ·   盲注 ${bb ~/ 2}/$bb   ·   每轮共用上限 ${_maxRaiseCtrl.text}',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 12, color: Color(0xFFB6CEBE))),
         ),

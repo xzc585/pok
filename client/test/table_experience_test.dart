@@ -30,14 +30,22 @@ RoomState _room({
   bool spectator = false,
   bool myTurn = false,
   bool settled = false,
+  String roomCode = 'HX7890',
+  String phase = 'river',
+  int hand = 9,
+  int? deadline,
+  int opponentBet = 0,
+  JsonMap hero = const {},
+  JsonMap? legal,
 }) =>
     RoomState.fromJson({
-      'roomCode': 'HX7890',
+      'roomCode': roomCode,
       'hostId': 'p0',
       'settings': {'startingChips': initial},
       'yourRebuyCount': credited == 0 ? 1 : 2,
-      'handNumber': 9,
-      'phase': settled ? 'hand_over' : 'river',
+      'handNumber': hand,
+      'phase': settled ? 'hand_over' : phase,
+      'actionDeadline': deadline,
       'pot': 160,
       'isSpectator': spectator,
       'yourSeat': spectator ? null : 0,
@@ -47,7 +55,7 @@ RoomState _room({
               ? 0
               : 1,
       'awaitingReady': settled,
-      if (myTurn) 'legalActions': {'check': true, 'fold': true},
+      if (myTurn) 'legalActions': legal ?? {'check': true, 'fold': true},
       'communityCards': [
         for (final suit in ['h', 's', 'c']) {'rank': 'Q', 'suit': suit},
         {'rank': '3', 'suit': 'h'},
@@ -65,8 +73,16 @@ RoomState _room({
               {'rank': 'A', 'suit': 'd'},
               {'rank': 'A', 'suit': 's'},
             ],
+          ...hero,
         },
-        {'seat': 1, 'id': 'p1', 'avatarId': 7, 'name': '小红', 'chips': 1200},
+        {
+          'seat': 1,
+          'id': 'p1',
+          'avatarId': 7,
+          'name': '小红',
+          'chips': 1200,
+          'bet': opponentBet
+        },
       ],
     });
 
@@ -120,6 +136,7 @@ void main() {
   });
 
   Future<void> open(WidgetTester tester, {RoomState? room}) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 568);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -156,6 +173,136 @@ void main() {
     await tap(tester, find.text('自动准备下一手'));
     await tap(tester, find.byTooltip('关闭'));
   }
+
+  testWidgets('仅预选的这一轮免费过牌，重复广播或补发计时不会重复出手', (tester) async {
+    final deadline = DateTime.now().millisecondsSinceEpoch + 30000;
+    await open(tester, room: _room(deadline: deadline));
+    await tap(tester, find.text('能过则过'));
+    expect(client.messages, isEmpty);
+    client.update(_room(deadline: deadline));
+    await tester.pump();
+    expect(find.text('取消预选').hitTestable(), findsOneWidget);
+    client.update(_room(myTurn: true));
+    client.update(_room(myTurn: true, deadline: deadline));
+    client.update(_room(myTurn: true, deadline: deadline));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionBar), findsNothing);
+    expect(find.textContaining('等待同步'), findsOneWidget);
+    client.update(_room(hero: {'lastAction': 'check'}));
+    await tester.pumpAndSettle();
+    expect(find.text('能过则过'), findsNothing);
+    client.update(_room(hand: 10, myTurn: true));
+    await tester.pumpAndSettle();
+    expect(find.text('过牌').hitTestable(), findsOneWidget);
+    expect(client.messages, [
+      {'type': 'action', 'action': 'check'}
+    ]);
+  });
+
+  testWidgets('预选可取消，旧快照的点击不能误触发', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('能过则过'));
+    await tap(tester, find.text('取消预选'));
+    client.update(_room(myTurn: true));
+    await tester.tap(find.text('能过则过'));
+    await tester.pumpAndSettle();
+    expect(client.messages, isEmpty);
+    expect(find.text('过牌').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('大盲可预选，遇加注自动取消，跟注弃牌只能由本人选择', (tester) async {
+    const blind = {'bet': 10, 'isBigBlind': true, 'lastAction': 'blind'};
+    await open(tester,
+        room: _room(phase: 'preflop', hero: blind, opponentBet: 5));
+    await tap(tester, find.text('能过则过'));
+    client.update(_room(phase: 'preflop', hero: blind, opponentBet: 25));
+    await tester.pumpAndSettle();
+    expect(find.text('有人加注，预选过牌已取消'), findsOneWidget);
+    expect(find.text('能过则过'), findsNothing);
+    client.update(_room(
+        phase: 'preflop',
+        hero: blind,
+        opponentBet: 25,
+        myTurn: true,
+        legal: {'fold': true, 'call': true, 'callAmount': 15}));
+    await tester.pumpAndSettle();
+    expect(client.messages, isEmpty);
+    await tap(tester, find.text('跟注 15'));
+    expect(client.messages, [
+      {'type': 'action', 'action': 'call'}
+    ]);
+  });
+
+  testWidgets('换轮、换手、换桌、身份变化或没有合法免费过牌时，预选失效', (tester) async {
+    await open(tester);
+    for (final next in [
+      _room(myTurn: true, phase: 'turn'),
+      _room(myTurn: true, hand: 10),
+      _room(myTurn: true, deadline: 1),
+      _room(myTurn: true, roomCode: 'HX9999'),
+      _room(myTurn: true, hero: {'id': 'p2'}),
+      _room(myTurn: true, legal: {'fold': true}),
+      _room(myTurn: true, legal: {'check': true, 'callAmount': 10}),
+    ]) {
+      client.update(_room());
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('能过则过'));
+      client.update(next);
+      await tester.pumpAndSettle();
+      expect(client.messages, isEmpty);
+    }
+  });
+
+  testWidgets('观战、已弃、全下、没筹码、当前需跟注及离线座位不出现预选', (tester) async {
+    await open(tester);
+    for (final next in [
+      _room(spectator: true),
+      _room(hero: {'folded': true}),
+      _room(hero: {'allIn': true}),
+      _room(hero: {'chips': 0}),
+      _room(hero: {'connected': false}),
+      _room(hero: {'id': 'p4'}),
+      _room(opponentBet: 5),
+      _room(settled: true),
+    ]) {
+      client.update(next);
+      await tester.pumpAndSettle();
+      expect(find.text('能过则过'), findsNothing);
+    }
+    expect(client.messages, isEmpty);
+  });
+
+  testWidgets('断线重连、切后台回前台都不会自动过牌', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('能过则过'));
+    client.connected = false;
+    client.update(_room());
+    client.connected = true;
+    client.update(_room(myTurn: true));
+    await tester.pumpAndSettle();
+    expect(find.text('过牌').hitTestable(), findsOneWidget);
+    client.update(_room());
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('能过则过'));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    client.update(_room(myTurn: true));
+    await tester.pumpAndSettle();
+    expect(client.messages, isEmpty);
+    expect(find.text('过牌').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('预选过牌被拒后允许本轮重新手动选择', (tester) async {
+    await open(tester);
+    await tap(tester, find.text('能过则过'));
+    client.update(_room(myTurn: true));
+    expect(client.messages, hasLength(1));
+    client.lastError = '不能过牌';
+    client.update(_room(myTurn: true));
+    await tester.pumpAndSettle();
+    expect(find.text('过牌').hitTestable(), findsOneWidget);
+    expect(client.messages, hasLength(1));
+  });
 
   testWidgets('默认手动准备，开启后只为同一手发送一次准备', (tester) async {
     await open(tester);

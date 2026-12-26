@@ -56,6 +56,7 @@ class _Client extends PokClient {
         'roomCode': 'PK2356',
         'phase': 'flop',
         'hostName': '房主名字特别长的牌桌',
+        'allowPreflopRaise': true,
         'playerCount': 3,
         'onlineCount': 4,
       }),
@@ -157,6 +158,24 @@ void main() {
     expect(client.requests, hasLength(3));
   }, variant: platform);
 
+  testWidgets('全员翻前加注与筹码预设独立，切回仅大盲兼容旧服', (tester) async {
+    await open(tester);
+    await fill(tester, '你的昵称', '阿杰');
+    await tap(tester, '全员可加');
+    await tap(tester, '快节奏');
+    await tap(tester, '创建房间');
+    expect(client.requests.single['allowPreflopRaise'], true);
+    expect(client.requests.single['startingChips'], 500);
+    await tap(tester, '仅大盲');
+    await tap(tester, '创建房间');
+    expect(client.requests.last.containsKey('allowPreflopRaise'), false);
+    expect(RoomSettings.fromJson(null).allowPreflopRaise, false);
+    expect(RoomSettings.fromJson({'allowPreflopRaise': true}).allowPreflopRaise,
+        true);
+    expect(RoomListItem.fromJson({}).allowPreflopRaise, false);
+    expect(tester.takeException(), isNull);
+  }, variant: platform);
+
   testWidgets('自定义设置可在小屏展开，非法上限不发请求，修正后可创建', (tester) async {
     await open(tester);
     await fill(tester, '你的昵称', '小红');
@@ -211,6 +230,7 @@ void main() {
     await open(tester);
     await fill(tester, '你的昵称', '小明');
     await tap(tester, '在线房间');
+    expect(find.textContaining('翻前全员可加'), findsOneWidget);
     final tile = find.descendant(
       of: find.byType(BottomSheet),
       matching: find.text('观战'),

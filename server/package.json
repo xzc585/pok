@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
+    "web": "node scripts/bundle-web.mjs",
+    "check:web": "node scripts/bundle-web.mjs --check && node --test scripts/table-actions.test.mjs",
     "start": "node dist/index.js",
     "test": "tsx --test src/game/handEval.test.ts src/game/PokerEngine.test.ts src/room/RoomManager.test.ts"
   },
@@ -17,6 +19,7 @@
     "@types/node": "^20.14.0",
     "@types/uuid": "^9.0.8",
     "@types/ws": "^8.5.10",
+    "esbuild": "0.28.1",
     "tsx": "^4.15.0",
     "typescript": "^5.4.5"
   },

@@ -65,11 +65,12 @@ export class PokerEngine {
    * 例如 maxRaise=200：A 加 +20 后，本街剩余预算 180；预算耗尽后只能跟/弃/过。
    */
   maxRaiseSize = DEFAULT_MAX_RAISE;
+  allowPreflopRaise = false;
   private deck: Card[] = [];
   private minRaiseTo = 0;
   private lastAggressorSeat: number | null = null;
   private actedThisRound = new Set<number>();
-  /** 本局大盲座位：翻前仅此家可加注/全下加注 */
+  /** 默认房规下翻前仅大盲可加注。 */
   private bbSeat: number | null = null;
   /** 本街已消耗的加注额度（相对本街起始注额的累计加码） */
   private streetRaiseUsed = 0;
@@ -146,6 +147,9 @@ export class PokerEngine {
     this.phase = 'preflop';
     this.currentSeat = this.nextActor(bbSeat);
     this.lastAggressorSeat = bbSeat;
+
+    // 双方可能仅下盲注就已全下。无人需要跟注时直接发完公共牌并结算。
+    if (this.bettingRoundComplete()) this.endBettingRound();
   }
 
   /** 本街剩余可加注预算（全桌共享） */
@@ -153,11 +157,13 @@ export class PokerEngine {
     return Math.max(0, this.maxRaiseSize - this.streetRaiseUsed);
   }
 
-  /** 翻前是否仅允许「最后一家」（大盲）加注 */
   private canRaiseThisStreet(seat: number): boolean {
     if (this.remainingRaiseBudget() <= 0) return false;
-    if (this.phase !== 'preflop') return true;
-    return this.bbSeat !== null && seat === this.bbSeat;
+    if (this.phase === 'preflop' && !this.allowPreflopRaise && seat !== this.bbSeat) {
+      return false;
+    }
+    // 其余玩家都已弃牌或全下时，没有人还能跟注。
+    return this.seats.some((p) => p.seat !== seat && !p.folded && !p.allIn && p.chips > 0);
   }
 
   /** 记录本街加注消耗（level 升高了多少） */
@@ -319,7 +325,8 @@ export class PokerEngine {
       }
       case 'raise': {
         if (!legal.raise) return { ok: false, error: '不能加注' };
-        const raiseTo = amount ?? legal.minRaise;
+        const raiseTo = amount === undefined ? legal.minRaise : amount;
+        if (!Number.isSafeInteger(raiseTo)) return { ok: false, error: '加注额应为整数' };
         if (raiseTo < legal.minRaise && raiseTo < legal.maxRaise) {
           return { ok: false, error: `加注至少到 ${legal.minRaise}` };
         }
@@ -408,6 +415,8 @@ export class PokerEngine {
     if (active.length === 0) return true;
 
     const level = this.currentBetLevel();
+    // 只剩一人可以行动时，若仍欠跟注则保留其跟注或弃牌的选择。
+    if (active.length === 1) return active[0].bet === level;
     for (const p of active) {
       if (p.bet !== level) return false;
       if (!this.actedThisRound.has(p.seat)) return false;

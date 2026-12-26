@@ -27,6 +27,16 @@ import '../widgets/playing_card.dart';
 import '../widgets/prop_flight.dart';
 import 'lobby_screen.dart';
 
+// A preselected check belongs to one player and one betting round only.
+typedef _CheckScope = ({
+  String room,
+  int hand,
+  String phase,
+  int seat,
+  String player,
+  int bet,
+});
+
 class TableScreen extends StatefulWidget {
   final PokClient client;
 
@@ -50,6 +60,9 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
   PropEvent? _flying;
   int? _lastHandNumber;
   int? _lastCurrentSeat;
+  String? _lastPhase;
+  _CheckScope? _preCheck;
+  _CheckScope? _checking;
   String? _lastChatId;
   HandStrength? _strength;
   String? _cardKey;
@@ -90,6 +103,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     _showRank = _lastSessionEnded = room?.sessionEnded == true;
     _lastHandNumber = room?.handNumber;
     _lastCurrentSeat = room?.currentSeat;
+    _lastPhase = room?.phase;
     _lastChatId = widget.client.liveChat.lastOrNull?.id;
     if (room != null) _readHand(room);
     for (final s in room?.seats ?? []) {
@@ -116,6 +130,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
   void _goLobby() {
     if (_leaving || !mounted) return;
     _leaving = true;
+    _preCheck = _checking = null;
     final current = ModalRoute.of(context);
     if (current != null && !current.isCurrent) {
       Navigator.of(context).popUntil((r) => r == current || r.isFirst);
@@ -123,6 +138,98 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => LobbyScreen(client: widget.client)),
     );
+  }
+
+  bool get _foreground =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  _CheckScope? _checkScope(RoomState room) {
+    final id = widget.client.playerId;
+    if (!widget.client.roomReady ||
+        id == null ||
+        id.isEmpty ||
+        room.isSpectator ||
+        room.sessionEnded ||
+        room.currentSeat == null ||
+        !const {'preflop', 'flop', 'turn', 'river'}.contains(room.phase)) {
+      return null;
+    }
+    final me = room.seats
+        .where((seat) => seat.seat == room.yourSeat && seat.id == id)
+        .singleOrNull;
+    // A blind is not a voluntary action. After an actual check, the next
+    // decision this street can only be in response to a bet.
+    if (me == null ||
+        !me.connected ||
+        me.isBot ||
+        me.folded ||
+        me.allIn ||
+        me.chips <= 0 ||
+        (me.lastAction != null && me.lastAction != 'blind') ||
+        room.seats.any((s) => s.bet > me.bet)) {
+      return null;
+    }
+    return (
+      room: room.roomCode,
+      hand: room.handNumber,
+      phase: room.phase,
+      seat: me.seat,
+      player: me.id,
+      bet: me.bet,
+    );
+  }
+
+  void _togglePreCheck(RoomState room) {
+    if (_leaving || !_foreground || _checking != null) return;
+    if (_preCheck != null) {
+      setState(() => _preCheck = null);
+    } else {
+      if (!identical(widget.client.room, room) ||
+          room.currentSeat == room.yourSeat ||
+          room.legalActions != null) {
+        return;
+      }
+      final scope = _checkScope(room);
+      if (scope == null) return;
+      setState(() => _preCheck = scope);
+    }
+    HapticFeedback.selectionClick();
+  }
+
+  void _syncPreCheck(RoomState room) {
+    if (_preCheck == null && _checking == null) return;
+    final scope = _checkScope(room);
+    final acting = room.currentSeat == room.yourSeat;
+    final legal = room.legalActions;
+    final free = acting &&
+        legal != null &&
+        legal.check &&
+        !legal.call &&
+        legal.callAmount == 0;
+    if (_checking != scope || !free) _checking = null;
+
+    final choice = _preCheck;
+    if (choice == null) return;
+    if (_foreground && choice == scope && !acting && legal == null) return;
+    _preCheck = null;
+    if (!_foreground || !widget.client.roomReady) return;
+    if (choice != scope || !free) {
+      if (choice.room == room.roomCode &&
+          choice.hand == room.handNumber &&
+          choice.phase == room.phase &&
+          room.seats.any((s) => s.bet > choice.bet)) {
+        _notify('有人加注，预选过牌已取消');
+      }
+      return;
+    }
+    final deadline = room.actionDeadline;
+    if (deadline != null && deadline <= DateTime.now().millisecondsSinceEpoch) {
+      return;
+    }
+    // Consume before sending. Repeated snapshots and non-game notifications
+    // must not replay the choice or re-enable the manual controls.
+    _checking = choice;
+    widget.client.action('check');
   }
 
   void _onUpdate() {
@@ -139,6 +246,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     }
 
     if (widget.client.lastError != null) {
+      _preCheck = _checking = null;
       _sentReady = null;
       _pendingRebuy = null;
       _actionErrorEpoch++;
@@ -147,6 +255,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     }
 
     if (widget.client.lastHandResult != null) {
+      _preCheck = _checking = null;
       final r = widget.client.lastHandResult!;
       Sfx.instance.win();
       if (r.winners.isNotEmpty) {
@@ -199,6 +308,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
 
     _rebuyUpdate(room);
     _scheduleReady(room);
+    _syncPreCheck(room);
     if (!widget.client.roomReady) {
       _showTools = false;
       _showChat = false;
@@ -224,7 +334,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
           s.lastAction != 'blind') {
         final mine = s.seat == room.yourSeat;
         Sfx.instance.action(
-          s.lastAction,
+          s.lastAction == 'all_in' && !s.allIn ? 'raise' : s.lastAction,
           name: mine ? null : s.name,
           withVoice: true,
         );
@@ -235,7 +345,8 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     // your turn
     if (room.currentSeat != null &&
         room.currentSeat == room.yourSeat &&
-        room.currentSeat != _lastCurrentSeat &&
+        (room.currentSeat != _lastCurrentSeat || room.phase != _lastPhase) &&
+        _checking == null &&
         room.legalActions != null) {
       if (_showChat) FocusManager.instance.primaryFocus?.unfocus();
       _propMenuSeat = null;
@@ -245,6 +356,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
       HapticFeedback.mediumImpact();
     }
     _lastCurrentSeat = room.currentSeat;
+    _lastPhase = room.phase;
 
     final last = widget.client.liveChat.lastOrNull;
     if (last != null && last.id != _lastChatId) {
@@ -283,6 +395,9 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _preCheck != null) {
+      setState(() => _preCheck = null);
+    }
     if (state == AppLifecycleState.resumed) {
       if (!widget.client.connected) {
         unawaited(widget.client.tryAutoReconnect());
@@ -315,11 +430,15 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     return r != null && id != null && r.hostId == id;
   }
 
+  String _preflopRule(RoomState room) =>
+      room.settings.allowPreflopRaise ? '翻前全员可加注' : '翻前仅大盲可加注';
+
   void _showRulesDialog() {
     final room = widget.client.room;
-    final maxR = room?.settings.maxRaise ?? 200;
-    final sb = room?.smallBlind ?? 5;
-    final bb = room?.bigBlind ?? 10;
+    if (room == null) return;
+    final maxR = room.settings.maxRaise;
+    final sb = room.smallBlind;
+    final bb = room.bigBlind;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -331,8 +450,9 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
           child: Text(
             '盲注 $sb/$bb · 每轮累计加注上限 $maxR\n\n'
             '【下注】\n'
-            '翻牌前仅大盲位可以加注。翻牌后，每轮所有玩家共用 $maxR 的加注额度。'
+            '${_preflopRule(room)}，翻牌后全员可加注。每轮全桌共用 $maxR 的加注额度。'
             '加注至表示你本轮投入的总数，再付表示这次扣除的筹码。\n\n'
+            '【能过则过】等待时可预选一次免费过牌。遇加注、换轮、切后台或断线时自动取消。\n\n'
             '【封顶与全下】\n'
             '封顶会用完本轮剩余额度，有筹码下轮仍可行动。全下会投入你的全部剩余筹码。'
             '筹码不足时可全下跟注，只参加自己有份的底池结算。\n\n'
@@ -397,6 +517,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     }
     final room = widget.client.room;
     if (room != null && !room.isSpectator && !room.isWaiting) {
+      if (_preCheck != null) setState(() => _preCheck = null);
       final leave = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -447,13 +568,22 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                 : widget.client.micOnSeats.contains(s.seat)))
         .map((s) => s.name);
     final name = current == null ? '' : _displayName(current);
-    final text = myTurn
-        ? '轮到你行动'
-        : current != null
-            ? '等待 $name 行动'
-            : room.phase == 'hand_over'
-                ? '第 ${room.handNumber} 手结束'
-                : _phaseLabel(room.phase);
+    final canPreCheck = !myTurn &&
+        room.legalActions == null &&
+        room.currentSeat != room.yourSeat &&
+        _checkScope(room) != null;
+    final String text;
+    if (myTurn) {
+      text = _checking != null ? '已选过牌，等待同步…' : '轮到你行动';
+    } else if (current != null) {
+      text = '等待 $name 行动';
+    } else {
+      text = switch (room.phase) {
+        'hand_over' => '第 ${room.handNumber} 手结束',
+        'waiting' => _preflopRule(room),
+        _ => _phaseLabel(room.phase),
+      };
+    }
     return AnimatedContainer(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -477,6 +607,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                         : const Color(0xFFBAD9C7),
                     fontWeight: FontWeight.w700,
                     fontSize: myTurn ? 15 : 13))),
+        if (canPreCheck) _preCheckButton(room),
         if (_result != null && room.phase == 'hand_over')
           TextButton.icon(
             icon: const Icon(Icons.emoji_events_outlined, size: 16),
@@ -491,7 +622,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
               onPressed: _openHistory,
               icon: const Icon(Icons.history_rounded,
                   color: Color(0xFFB7D2C0), size: 21))
-        else if (active.isNotEmpty)
+        else if (active.isNotEmpty && !canPreCheck)
           Flexible(
               child: Text('${active.join('、')} 开麦',
                   maxLines: 1,
@@ -507,6 +638,56 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                 size: 21),
           ),
       ]),
+    );
+  }
+
+  Widget _preCheckButton(RoomState room) {
+    final selected = _preCheck != null;
+    return Semantics(
+      toggled: selected,
+      child: SizedBox(
+        width: 94,
+        height: 40,
+        child: TextButton(
+          onPressed: () => _togglePreCheck(room),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            backgroundColor:
+                selected ? const Color(0xFFFFD67D) : const Color(0xFF1A4436),
+            foregroundColor:
+                selected ? const Color(0xFF332509) : const Color(0xFFCEFAE1),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(
+                      selected
+                          ? Icons.check_box
+                          : Icons.check_box_outline_blank,
+                      size: 16),
+                  const SizedBox(width: 4),
+                  Text(selected ? '取消预选' : '能过则过',
+                      style: const TextStyle(
+                          fontSize: 13,
+                          height: 1.2,
+                          fontWeight: FontWeight.w600)),
+                ]),
+              ),
+            ),
+            if (selected)
+              const Flexible(
+                  child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('本轮遇加注取消',
+                    style: TextStyle(fontSize: 11, height: 1.2)),
+              )),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -608,13 +789,15 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                     curve: Curves.easeOutCubic,
                     child: room.isWaiting || room.isSpectator
                         ? _waitingBar(room)
-                        : myTurn
+                        : myTurn && _checking == null
                             ? ActionBar(
                                 key: ValueKey(_actionErrorEpoch),
                                 room: room,
                                 enabled: online,
                                 onAction: (a, {amount}) {
-                                  if (!widget.client.roomReady || _leaving) {
+                                  if (!widget.client.roomReady ||
+                                      _leaving ||
+                                      _checking != null) {
                                     return;
                                   }
                                   if (!identical(widget.client.room, room)) {
@@ -641,7 +824,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
                 )),
               if (_showRank)
                 Positioned.fill(
-                    bottom: online && myTurn
+                    bottom: online && myTurn && _checking == null
                         ? _statusHeight +
                             ActionBar.heightFor(room.legalActions!)
                         : 0,
@@ -727,7 +910,8 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
     _closeTools();
     final invite =
         '来 POK 一起打牌！房间号 ${room.roomCode}，盲注 ${room.smallBlind}/${room.bigBlind}，'
-        '初始 ${room.settings.startingChips} 筹码。打开 App 或 http://$kDefaultServerHost/ 输入房号加入或观战。';
+        '初始 ${room.settings.startingChips} 筹码，${_preflopRule(room)}，每轮加注上限 ${room.settings.maxRaise}。'
+        '打开 App 或 http://$kDefaultServerHost/ 输入房号加入或观战。';
     try {
       await Clipboard.setData(ClipboardData(text: invite));
       _notify('邀请信息已复制，粘贴给好友即可');
@@ -1137,7 +1321,7 @@ class _TableScreenState extends State<TableScreen> with WidgetsBindingObserver {
         children: [
           Text(
             betweenHands
-                ? '准备进度  $readyCount / $needReady'
+                ? '准备进度  $readyCount / $needReady  ·  ${_preflopRule(room)}'
                 : (_isHost ? '两人即可开始，长按机器人可移除' : '等待房主开始…'),
             textAlign: TextAlign.center,
             style: TextStyle(color: const Color(0xFFE8D5A3)),

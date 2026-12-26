@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test, type TestContext } from 'node:test';
 import { WebSocket } from 'ws';
-import type { ClientMessage, CreateRoomOptions, RoomStatePayload, ServerMessage } from '../protocol.js';
+import type { ClientMessage, CreateRoomOptions, RoomListItem, RoomStatePayload, ServerMessage } from '../protocol.js';
 import { RoomManager } from './RoomManager.js';
 
 // 通过真实消息入口测试房间，模拟 WebSocket 和时钟，不依赖网络或实际等待。
 class Peer extends EventEmitter {
   readyState: number = WebSocket.OPEN;
   states: RoomStatePayload[] = [];
+  rooms: RoomListItem[] = [];
   results = 0;
   private expectedError?: RegExp;
 
@@ -20,6 +21,7 @@ class Peer extends EventEmitter {
   send(raw: string) {
     const msg: ServerMessage = JSON.parse(raw);
     if (msg.type === 'room_state') this.states.push(msg.state);
+    if (msg.type === 'room_list') this.rooms = msg.rooms;
     if (msg.type === 'hand_result') this.results++;
     if (msg.type === 'error') {
       if (!this.expectedError) assert.fail(msg.message);
@@ -66,6 +68,72 @@ function setup(t: TestContext, options: CreateRoomOptions = {}) {
   }
   return { a, b, reconnect, tick: (ms: number) => t.mock.timers.tick(ms) };
 }
+
+test('大厅与牌桌同步翻前房规，旧客户端和非布尔参数保持仅大盲可加注', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  const manager = new RoomManager();
+  const viewer = new Peer(manager);
+  for (const value of [undefined, true, false, 'true', 1, null]) {
+    const a = new Peer(manager);
+    const b = new Peer(manager);
+    a.request({ type: 'create_room', name: 'A', allowPreflopRaise: value as boolean | undefined });
+    const { roomCode } = a.state;
+    viewer.request({ type: 'list_rooms' });
+    const item = viewer.rooms.find((r) => r.roomCode === roomCode);
+    assert.equal(item?.allowPreflopRaise, value === true);
+    b.request({ type: 'join_room', name: 'B', roomCode });
+    assert.equal(b.state.settings.allowPreflopRaise, value === true);
+    a.request({ type: 'start_game' });
+    assert.equal(a.state.legalActions?.raise, value === true);
+    assert.equal(a.state.legalActions?.allIn, value === true);
+  }
+});
+
+test('开放翻前房规在重连和下一手保留，非法加注不影响底池或计时', (t) => {
+  const { a, b, reconnect } = setup(t, { allowPreflopRaise: true });
+  const { pot, actionDeadline } = a.state;
+  a.request({ type: 'action', action: 'raise', amount: 35.5 }, /整数/);
+  a.request({ type: 'action', action: 'raise', amount: 'x' as unknown as number }, /整数/);
+  a.close();
+  const back = reconnect('A');
+  assert.equal(back.state.settings.allowPreflopRaise, true);
+  assert.equal(back.state.actionDeadline, actionDeadline);
+  assert.equal(back.state.pot, pot);
+  back.request({ type: 'action', action: 'raise', amount: 35 });
+  assert.equal(b.state.legalActions?.callAmount, 25);
+  b.request({ type: 'action', action: 'fold' });
+  back.request({ type: 'ready' });
+  b.request({ type: 'ready' });
+  assert.equal(b.state.handNumber, 2);
+  assert.equal(b.state.currentSeat, 1);
+  assert.equal(b.state.legalActions?.raise, true);
+});
+
+test('两人下盲注后都已全下，立即发完结算，进入表决且无残留行动倒计时', (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });
+  t.mock.method(Math, 'random', () => 0.99);
+  const manager = new RoomManager();
+  const a = new Peer(manager);
+  const b = new Peer(manager);
+  a.request({ type: 'create_room', name: 'A', startingChips: 100, bigBlind: 200 });
+  b.request({ type: 'join_room', name: 'B', roomCode: a.state.roomCode });
+  a.request({ type: 'start_game' });
+  for (const peer of [a, b]) {
+    const s = peer.state;
+    assert.equal(s.phase, 'hand_over');
+    assert.equal(s.communityCards.length, 5);
+    assert.equal(s.seats[0].chips + s.seats[1].chips, 200);
+    assert.equal(s.currentSeat, null);
+    assert.equal(s.legalActions, null);
+    assert.equal(s.actionDeadline, null);
+    assert.equal(s.sessionEnded, true);
+    assert.equal(s.sessionVotes.length, 2);
+    assert.equal(peer.results, 1);
+  }
+  t.mock.timers.tick(30_001);
+  assert.equal(a.results, 1);
+  assert.equal(a.state.actionDeadline, null);
+});
 
 test('默认房每次补 500，观战、连点及超过 10 次不入账', (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100_000 });

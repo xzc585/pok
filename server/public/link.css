@@ -1,0 +1,36 @@
+/* 牌桌直接在房号下留出重连入口，和大厅使用相同状态。 */
+.link-retry {
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: #193e32;
+  color: #9ceac2;
+  border: 1px solid #366e59;
+  min-height: 36px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.link-retry.offline { background: #4d292e; color: #ffbba7; border-color: #9e5158; }
+.link-retry:disabled { cursor: default; color: #ffdd95; }
+.link-retry:focus-visible { outline: 2px solid #ffdc89; outline-offset: 2px; }
+#btnTableReconnect {
+  display: block;
+  min-height: 23px;
+  min-width: 68px;
+  margin-top: 2px;
+  padding: 1px 5px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+#hostBar[inert], #actionBar[inert] { opacity: .48; pointer-events: none; }
+@media (max-width: 400px) {
+  .top-actions { gap: 4px; }
+  .topbar .icon-btn { width: 34px; height: 36px; }
+  #tbRoom { white-space: nowrap; font-size: 13px; }
+  #btnTableReconnect { padding-inline: 3px; font-size: 10px; }
+}
+@media (max-width: 350px) {
+  .topbar .icon-btn { width: 31px; height: 34px; }
+  .top-actions { gap: 3px; }
+}

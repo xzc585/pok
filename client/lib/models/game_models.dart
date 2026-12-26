@@ -66,6 +66,7 @@ class LegalActions {
 }
 
 class RoomSettings {
+  final bool allowPreflopRaise;
   final int startingChips;
   final int smallBlind;
   final int bigBlind;
@@ -73,6 +74,7 @@ class RoomSettings {
   final int maxSeats;
 
   const RoomSettings({
+    this.allowPreflopRaise = false,
     required this.startingChips,
     required this.smallBlind,
     required this.bigBlind,
@@ -81,6 +83,7 @@ class RoomSettings {
   });
 
   factory RoomSettings.fromJson(Map<String, dynamic>? json) => RoomSettings(
+        allowPreflopRaise: json?['allowPreflopRaise'] == true,
         startingChips: json?['startingChips'] as int? ?? 1000,
         smallBlind: json?['smallBlind'] as int? ?? 5,
         bigBlind: json?['bigBlind'] as int? ?? 10,
@@ -90,6 +93,7 @@ class RoomSettings {
 }
 
 class RoomListItem {
+  final bool allowPreflopRaise;
   final String roomCode;
   final String hostName;
   final String phase;
@@ -103,6 +107,7 @@ class RoomListItem {
   final bool spectatable;
 
   const RoomListItem({
+    this.allowPreflopRaise = false,
     required this.roomCode,
     required this.hostName,
     required this.phase,
@@ -117,6 +122,7 @@ class RoomListItem {
   });
 
   factory RoomListItem.fromJson(Map<String, dynamic> json) => RoomListItem(
+        allowPreflopRaise: json['allowPreflopRaise'] == true,
         roomCode: json['roomCode'] as String? ?? '',
         hostName: json['hostName'] as String? ?? '',
         phase: json['phase'] as String? ?? 'waiting',

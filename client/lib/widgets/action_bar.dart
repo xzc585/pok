@@ -56,6 +56,16 @@ class _ActionBarState extends State<ActionBar> {
       _raiseTo = null;
       _confirm = null;
     }
+    // A rebuy can change an all-in into a capped raise without changing
+    // the legal target. Never keep the previous cost confirmation open.
+    if (_confirm != null) {
+      final before = old.seats.where((s) => s.seat == old.yourSeat).firstOrNull;
+      final after =
+          next.seats.where((s) => s.seat == next.yourSeat).firstOrNull;
+      if (before?.chips != after?.chips || before?.bet != after?.bet) {
+        _confirm = null;
+      }
+    }
     if (old.legalActions?.minRaise != next.legalActions?.minRaise ||
         old.legalActions?.maxRaise != next.legalActions?.maxRaise ||
         old.legalActions?.callAmount != next.legalActions?.callAmount) {
@@ -140,7 +150,14 @@ class _ActionBarState extends State<ActionBar> {
     if (legal.call && legal.callAmount == me.chips) return '跟注将用完剩余筹码';
     if (legal.allIn && !legal.raise) return '剩余筹码只够全下加注';
     if (legal.raise) return '本轮仅可加注至 ${legal.maxRaise}';
-    if (widget.room.phase == 'preflop' && !me.isBigBlind) {
+    final room = widget.room;
+    final opponents = room.seats.where((s) => s.seat != me.seat && !s.folded);
+    if (legal.call && opponents.isNotEmpty && opponents.every((s) => s.allIn)) {
+      return '其他玩家已全下，只能跟注或弃牌';
+    }
+    if (room.phase == 'preflop' &&
+        !room.settings.allowPreflopRaise &&
+        !me.isBigBlind) {
       return '翻牌前仅大盲位可加注';
     }
     return '本轮加注已封顶';
@@ -304,7 +321,7 @@ class _ActionBarState extends State<ActionBar> {
             } else {
               _send('raise', amount: target);
             }
-          }, detail: '再付 $pay', flex: 4),
+          }, detail: '再付 $pay', remaining: me.chips - pay, flex: 4),
         ],
       ],
     );
@@ -328,7 +345,7 @@ class _ActionBarState extends State<ActionBar> {
   }
 
   Widget _button(String label, Color color, VoidCallback onTap,
-      {String? detail, int flex = 3}) {
+      {String? detail, int? remaining, int flex = 3}) {
     return Expanded(
       flex: flex,
       child: FilledButton(
@@ -350,11 +367,20 @@ class _ActionBarState extends State<ActionBar> {
                   style: const TextStyle(
                       fontWeight: FontWeight.w700, fontSize: 16, height: 1.25)),
               if (detail != null)
-                Text(detail,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 12,
-                        height: 1.35)),
+                DefaultTextStyle.merge(
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w500,
+                    fontSize: 12,
+                    height: 1.35,
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text(detail),
+                    if (remaining != null) ...[
+                      const SizedBox(width: 6),
+                      Text('余 $remaining'),
+                    ],
+                  ]),
+                ),
             ],
           ),
         ),

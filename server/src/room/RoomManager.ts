@@ -332,18 +332,21 @@ export class RoomManager {
     const bigBlind = clampInt(msg.bigBlind, 2, 5000, DEFAULT_BIG_BLIND);
     const smallBlind = Math.max(1, Math.floor(bigBlind / 2));
     const maxRaise = clampInt(msg.maxRaise, bigBlind, 100000, DEFAULT_MAX_RAISE);
+    const allowPreflopRaise = msg.allowPreflopRaise === true;
 
     const code = this.genRoomCode();
     const engine = new PokerEngine();
     engine.smallBlind = smallBlind;
     engine.bigBlind = bigBlind;
     engine.maxRaiseSize = maxRaise;
+    engine.allowPreflopRaise = allowPreflopRaise;
 
     const settings: RoomSettings = {
       startingChips,
       smallBlind,
       bigBlind,
       maxRaise,
+      allowPreflopRaise,
       maxSeats: MAX_SEATS,
     };
 
@@ -434,6 +437,7 @@ export class RoomManager {
         smallBlind: room.settings.smallBlind,
         bigBlind: room.settings.bigBlind,
         maxRaise: room.settings.maxRaise,
+        allowPreflopRaise: room.settings.allowPreflopRaise,
         joinable,
         spectatable: true,
       });
@@ -1534,6 +1538,7 @@ export class RoomManager {
     room.engine.smallBlind = room.settings.smallBlind;
     room.engine.bigBlind = room.settings.bigBlind;
     room.engine.maxRaiseSize = room.settings.maxRaise;
+    room.engine.allowPreflopRaise = room.settings.allowPreflopRaise;
     room.engine.startHand();
     this.afterAction(room);
   }

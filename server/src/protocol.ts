@@ -84,6 +84,8 @@ export interface RoomSettings {
   smallBlind: number;
   bigBlind: number;
   maxRaise: number;
+  /** 开启后翻前各位置均可加注，仍受本街累计上限约束。 */
+  allowPreflopRaise: boolean;
   maxSeats: number;
 }
 
@@ -215,17 +217,16 @@ export interface CreateRoomOptions {
   startingChips?: number;
   bigBlind?: number;
   maxRaise?: number;
+  /** 仅显式 true 开启。旧客户端默认翻前仅大盲可加注。 */
+  allowPreflopRaise?: boolean;
 }
 
 export type ClientMessage =
-  | {
+  | ({
       type: 'create_room';
       name: string;
       avatarId?: number;
-      startingChips?: number;
-      bigBlind?: number;
-      maxRaise?: number;
-    }
+    } & CreateRoomOptions)
   | {
       type: 'join_room';
       roomCode: string;
@@ -292,6 +293,7 @@ export interface RoomListItem {
   smallBlind: number;
   bigBlind: number;
   maxRaise: number;
+  allowPreflopRaise: boolean;
   joinable: boolean;
   /** 是否可观战（有人在线即可） */
   spectatable: boolean;

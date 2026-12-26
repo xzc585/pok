@@ -13,16 +13,29 @@ RoomState _turn({
   int max = 200,
   bool raise = true,
   bool allIn = true,
+  bool allowPreflopRaise = false,
+  bool opponentAllIn = false,
   int? deadline = 100,
 }) =>
     RoomState.fromJson({
       'roomCode': 'test',
       'hostId': 'me',
       'phase': phase,
+      'settings': {'allowPreflopRaise': allowPreflopRaise},
       'yourSeat': 1,
       'currentSeat': 1,
       'seats': [
         {'seat': 1, 'id': 'me', 'name': 'Hero', 'bet': bet, 'chips': chips},
+        if (opponentAllIn) ...[
+          {
+            'seat': 2,
+            'id': '2',
+            'name': '对家',
+            'bet': bet + call,
+            'allIn': true
+          },
+          {'seat': 3, 'id': '3', 'name': '弃牌', 'folded': true},
+        ],
       ],
       'pot': pot,
       'actionDeadline': deadline,
@@ -83,16 +96,36 @@ void main() {
     expect(sent, [('call', null)]);
   });
 
+  testWidgets('翻前全员可加注的房间不会提示仅大盲，其他玩家全下会说明原因', (tester) async {
+    await show(
+        tester,
+        _turn(
+            phase: 'preflop',
+            allowPreflopRaise: true,
+            raise: false,
+            allIn: false));
+    expect(find.textContaining('仅大盲'), findsNothing);
+    expect(find.text('本轮加注已封顶'), findsOneWidget);
+    await show(
+        tester,
+        _turn(
+            phase: 'preflop', opponentAllIn: true, raise: false, allIn: false));
+    expect(find.text('其他玩家已全下，只能跟注或弃牌'), findsOneWidget);
+    expect(sent, isEmpty);
+  });
+
   testWidgets('半池满池先补跟，再按总注额发送，微调精确到 1', (tester) async {
     await show(tester, _turn());
     expect(tester.getSize(find.byType(ActionBar)).height, 144);
     await tap(tester, '满池 120');
     expect(find.text('再付 115'), findsOneWidget);
+    expect(find.text('余 385'), findsOneWidget);
     await tap(tester, '最小 30');
     expect(find.text('再付 25'), findsOneWidget);
     await tap(tester, '半池 70');
     expect(find.text('加注至 70'), findsOneWidget);
     expect(find.text('再付 65'), findsOneWidget);
+    expect(find.text('余 435'), findsOneWidget);
     await tester.tap(find.byTooltip('增加 1 筹码'));
     await tester.pump();
     expect(sent, isEmpty);
@@ -105,6 +138,7 @@ void main() {
     expect(find.textContaining('半池'), findsNothing);
     expect(find.textContaining('满池'), findsNothing);
     await tap(tester, '最大 200');
+    expect(find.text('余 305'), findsOneWidget);
     await tap(tester, '封顶至 200');
     expect(find.textContaining('再付 195  ·  剩余 305'), findsOneWidget);
     await tap(tester, '返回');
@@ -116,11 +150,24 @@ void main() {
 
   testWidgets('筹码不够普通加注时保留短码全下', (tester) async {
     await show(tester, _turn(chips: 19, min: 24, max: 24, raise: false));
+    expect(find.text('余 0'), findsOneWidget);
     expect(find.byType(Slider), findsNothing);
     await tap(tester, '全下至 24');
     expect(sent, isEmpty);
     await tap(tester, '确认全下');
     expect(sent, [('all_in', null)]);
+  });
+
+  testWidgets('补筹改变剩余筹码后，即使目标相同也需重新确认', (tester) async {
+    await show(tester, _turn(chips: 195));
+    await tap(tester, '最大 200');
+    await tap(tester, '全下至 200');
+    expect(find.text('确认全下'), findsOneWidget);
+    await show(tester, _turn(chips: 695));
+    expect(find.text('确认全下'), findsNothing);
+    await tap(tester, '封顶至 200');
+    expect(find.textContaining('剩余 500'), findsOneWidget);
+    expect(sent, isEmpty);
   });
 
   testWidgets('跟注用完全筹码及可过牌时弃牌均需确认', (tester) async {

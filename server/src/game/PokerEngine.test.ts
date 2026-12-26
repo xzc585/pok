@@ -62,7 +62,9 @@ describe('PokerEngine', () => {
     const utg = e.getLegalActions(0)!;
     assert.equal(utg.raise, false);
     assert.equal(utg.call, true);
-    assert.ok(utg.allIn === false || utg.callAmount < e.seats[0].chips);
+    assert.equal(utg.allIn, false);
+    assert.equal(e.applyAction(0, 'raise', 20).ok, false);
+    assert.equal(e.applyAction(0, 'all_in').ok, false);
     e.applyAction(0, 'call');
     assert.equal(e.currentSeat, 1);
     const sb = e.getLegalActions(1)!;
@@ -72,6 +74,84 @@ describe('PokerEngine', () => {
     const bb = e.getLegalActions(2)!;
     assert.equal(bb.check, true);
     assert.equal(bb.raise, true);
+  });
+
+  it('开放翻前加注后，四人跨空座轮转，后位反加仍需前位回应，翻牌后恢复上限', () => {
+    const e = new PokerEngine();
+    e.allowPreflopRaise = true;
+    e.maxRaiseSize = 50;
+    e.seats = [makePlayer(0, 'A'), makePlayer(2, 'B'), makePlayer(4, 'C'), makePlayer(5, 'D')];
+    e.startHand();
+    assert.equal(e.currentSeat, 5);
+    assert.equal(e.getLegalActions(5)?.minRaise, 20);
+    assert.equal(e.getLegalActions(5)?.maxRaise, 60);
+    assert.equal(e.applyAction(5, 'raise', 19).ok, false);
+    assert.ok(e.applyAction(5, 'raise', 20).ok);
+    assert.equal(e.currentSeat, 0);
+    assert.ok(e.applyAction(0, 'call').ok);
+    assert.equal(e.currentSeat, 2);
+    assert.ok(e.applyAction(2, 'raise', 30).ok);
+    assert.equal(e.currentSeat, 4);
+    assert.ok(e.applyAction(4, 'all_in').ok);
+    assert.equal(e.seats[2].bet, 60);
+    assert.equal(e.seats[2].allIn, false);
+    for (const [seat, callAmount] of [[5, 40], [0, 40], [2, 30]]) {
+      assert.equal(e.currentSeat, seat);
+      const legal = e.getLegalActions(seat)!;
+      assert.equal(legal.raise, false);
+      assert.equal(legal.allIn, false);
+      assert.equal(legal.callAmount, callAmount);
+      assert.ok(e.applyAction(seat, 'call').ok);
+    }
+    assert.equal(e.phase, 'flop');
+    assert.equal(e.currentSeat, 2);
+    assert.equal(e.pot, 240);
+    assert.equal(e.getLegalActions(2)?.maxRaise, 50);
+  });
+
+  it('开放翻前加注后，短筹全下与旁池独立计算', () => {
+    const e = new PokerEngine();
+    e.allowPreflopRaise = true;
+    e.seats = [makePlayer(0, 'A'), makePlayer(1, 'B'), makePlayer(2, 'C')];
+    e.seats[0].chips = 15;
+    e.startHand();
+    assert.equal(e.getLegalActions(0)?.raise, false);
+    assert.equal(e.getLegalActions(0)?.allIn, true);
+    assert.ok(e.applyAction(0, 'all_in').ok);
+    assert.ok(e.applyAction(1, 'raise', 30).ok);
+    assert.ok(e.applyAction(2, 'call').ok);
+    assert.equal(e.phase, 'flop');
+    assert.deepEqual(e.computeSidePots(), [
+      { amount: 45, eligibleSeats: [0, 1, 2] },
+      { amount: 30, eligibleSeats: [1, 2] },
+    ]);
+  });
+
+  it('只剩一人能行动时不能继续加注，欠盲注者仍可选择跟注', () => {
+    const e = new PokerEngine();
+    e.allowPreflopRaise = true;
+    e.seats = [makePlayer(0, 'A'), makePlayer(1, 'B')];
+    e.seats[1].chips = 9;
+    e.startHand();
+    const legal = e.getLegalActions(0)!;
+    assert.equal(legal.fold, true);
+    assert.equal(legal.callAmount, 4);
+    assert.equal(legal.raise, false);
+    assert.equal(legal.allIn, false);
+    assert.ok(e.applyAction(0, 'call').ok);
+    assert.equal(e.phase, 'hand_over');
+    assert.equal(e.lastResult?.pot, 18);
+  });
+
+  it('唯一有余筹玩家已跟足盲注时自动结算并返还无人跟注部分', () => {
+    const e = new PokerEngine();
+    e.seats = [makePlayer(0, 'A'), makePlayer(1, 'B')];
+    e.seats[0].chips = 3;
+    e.startHand();
+    assert.equal(e.phase, 'hand_over');
+    assert.equal(e.currentSeat, null);
+    assert.equal(e.lastResult?.pot, 6);
+    assert.equal(e.seats[0].chips + e.seats[1].chips, STARTING_CHIPS + 3);
   });
 
   it('all_in bets at most level + remaining street raise budget', () => {
