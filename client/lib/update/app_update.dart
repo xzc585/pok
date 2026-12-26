@@ -1,261 +1,341 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../config.dart';
+import 'update_service.dart';
 
-/// 检查服务器 version.json，提示下载并安装新 APK
-class AppUpdate {
-  AppUpdate._();
+const _gold = Color(0xFFE8C66C);
 
-  static bool _checking = false;
+String _formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
 
-  static String formatBytes(int bytes) {
-    if (bytes <= 0) return '未知大小';
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+/// Only check for updates in the lobby. Never cover an active game or another dialog.
+class AppUpdateButton extends StatefulWidget {
+  const AppUpdateButton({
+    super.key,
+    required this.enabled,
+    this.createService = UpdateService.new,
+  });
+
+  final bool enabled;
+  final UpdateService Function() createService;
+
+  @override
+  State<AppUpdateButton> createState() => _AppUpdateButtonState();
+}
+
+class _AppUpdateButtonState extends State<AppUpdateButton>
+    with WidgetsBindingObserver {
+  static DateTime? _lastCheck;
+  static const _interval = Duration(minutes: 30);
+  final _android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  UpdateService? _request;
+  String _version = '';
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_android) return;
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_check());
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _canPrompt) {
+      unawaited(_check());
     }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
-  static Future<int> _probeApkSize(String apkUrl) async {
-    try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-      final req = await client.openUrl('HEAD', Uri.parse(apkUrl));
-      final res = await req.close().timeout(const Duration(seconds: 10));
-      final len = res.contentLength;
-      client.close(force: true);
-      if (len > 0) return len;
-    } catch (_) {}
-    try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-      final req = await client.getUrl(Uri.parse(apkUrl));
-      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
-      final res = await req.close().timeout(const Duration(seconds: 10));
-      final cr = res.headers.value(HttpHeaders.contentRangeHeader);
-      client.close(force: true);
-      // bytes 0-0/123456
-      final m = RegExp(r'/(\d+)$').firstMatch(cr ?? '');
-      if (m != null) return int.tryParse(m.group(1)!) ?? 0;
-    } catch (_) {}
-    return 0;
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _request?.cancel();
+    super.dispose();
   }
 
-  static Future<void> check(BuildContext context, {bool silent = true}) async {
-    if (!Platform.isAndroid || _checking) return;
-    _checking = true;
+  bool get _canPrompt =>
+      mounted && widget.enabled && ModalRoute.isCurrentOf(context) == true;
+
+  Future<void> _check({bool manual = false}) async {
+    if (_request != null || !_canPrompt) return;
+    final service = widget.createService();
+    setState(() => _request = service);
     try {
       final info = await PackageInfo.fromPlatform();
-      final localCode = int.tryParse(info.buildNumber) ?? 0;
-      final host = kDefaultServerHost.replaceAll(RegExp(r'^https?://'), '');
-      final uri = Uri.parse('http://$host/version.json');
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-      final req = await client.getUrl(uri);
-      final res = await req.close().timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) {
-        client.close(force: true);
+      if (!mounted) return;
+      setState(() => _version = info.version);
+      if (!manual &&
+          _lastCheck != null &&
+          DateTime.now().difference(_lastCheck!) < _interval) {
         return;
       }
-      final body = await res.transform(utf8.decoder).join();
-      client.close(force: true);
-      final json = jsonDecode(body) as Map<String, dynamic>;
-      final remoteCode = (json['versionCode'] as num?)?.toInt() ?? 0;
-      final versionName = '${json['versionName'] ?? ''}';
-      final apkUrl = '${json['apkUrl'] ?? ''}';
-      final notes = '${json['notes'] ?? ''}';
-      final force = json['force'] == true;
-      var sizeBytes = (json['sizeBytes'] as num?)?.toInt() ?? 0;
-      if (remoteCode <= localCode || apkUrl.isEmpty) return;
-      if (sizeBytes <= 0) sizeBytes = await _probeApkSize(apkUrl);
-      if (!context.mounted) return;
-
-      final sizeText = formatBytes(sizeBytes);
+      final release = await service.check(int.parse(info.buildNumber));
+      if (!_canPrompt) return;
+      _lastCheck = DateTime.now();
+      if (release == null) {
+        if (manual) _message('已是最新版本 v$_version');
+        return;
+      }
+      if (!mounted) return;
       await showDialog<void>(
         context: context,
-        barrierDismissible: !force,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF1A2E24),
-          title: Text(
-            '发现新版本 $versionName',
-            style: GoogleFonts.notoSansSc(
-              color: const Color(0xFFC9A227),
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                notes.isEmpty ? '有新版本可更新。' : notes,
-                style: GoogleFonts.notoSansSc(color: Colors.white70, height: 1.4),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '安装包大小：$sizeText',
-                style: GoogleFonts.notoSansSc(
-                  color: const Color(0xFFE8D5A3),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            if (!force)
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text('稍后',
-                    style: GoogleFonts.notoSansSc(color: Colors.white54)),
-              ),
-            TextButton(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                final uri = Uri.parse(apkUrl);
-                if (await canLaunchUrl(uri)) {
-                  await launchUrl(uri, mode: LaunchMode.externalApplication);
-                } else if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('无法打开浏览器，请手动访问：$apkUrl')),
-                  );
-                }
-              },
-              child: Text('浏览器下载',
-                  style: GoogleFonts.notoSansSc(color: Colors.white70)),
-            ),
-            TextButton(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await _downloadAndInstall(
-                  context,
-                  apkUrl,
-                  versionName,
-                  expectedBytes: sizeBytes,
-                );
-              },
-              child: Text('应用内更新',
-                  style: GoogleFonts.notoSansSc(
-                      color: const Color(0xFFC9A227),
-                      fontWeight: FontWeight.w700)),
-            ),
-          ],
+        barrierDismissible: !release.force,
+        builder: (_) => _UpdateDialog(
+          currentVersion: _version,
+          release: release,
+          createService: widget.createService,
         ),
       );
     } catch (e) {
       debugPrint('update check: $e');
-      if (!silent && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('检查更新失败: $e')),
-        );
-      }
+      if (manual && _canPrompt) _message('检查更新失败，请稍后重试');
     } finally {
-      _checking = false;
+      if (mounted) setState(() => _request = null);
     }
   }
 
-  static Future<void> _downloadAndInstall(
-    BuildContext context,
-    String apkUrl,
-    String versionName, {
-    int expectedBytes = 0,
-  }) async {
-    var progress = 0.0;
-    var received = 0;
-    var total = expectedBytes;
-    StateSetter? setDlg;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) {
-          setDlg = setState;
-          final pct = (progress * 100).clamp(0, 100).toStringAsFixed(0);
-          final recvText = formatBytes(received);
-          final totalText = total > 0 ? formatBytes(total) : '计算中';
-          return AlertDialog(
-            backgroundColor: const Color(0xFF1A2E24),
-            title: Text('正在下载…',
-                style: GoogleFonts.notoSansSc(color: const Color(0xFFC9A227))),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                LinearProgressIndicator(
-                  value: progress <= 0 ? null : progress.clamp(0.0, 1.0),
-                  color: const Color(0xFFC9A227),
-                  backgroundColor: const Color(0x33FFFFFF),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  '$pct%  ·  $recvText / $totalText',
-                  style: GoogleFonts.notoSansSc(color: Colors.white70),
-                ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: () async {
-                    Navigator.pop(ctx);
-                    final uri = Uri.parse(apkUrl);
-                    if (await canLaunchUrl(uri)) {
-                      await launchUrl(uri, mode: LaunchMode.externalApplication);
-                    }
-                  },
-                  child: Text('改用浏览器下载',
-                      style: GoogleFonts.notoSansSc(
-                          color: const Color(0xFFC9A227), fontSize: 13)),
-                ),
-              ],
-            ),
-          );
-        },
+  void _message(String text) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_android) return const SizedBox.shrink();
+    return Center(
+      child: TextButton.icon(
+        onPressed: widget.enabled && _request == null
+            ? () => _check(manual: true)
+            : null,
+        style: TextButton.styleFrom(foregroundColor: const Color(0xFFB8C9B0)),
+        icon: const Icon(Icons.system_update_rounded, size: 17),
+        label: Text([
+          if (_version.isNotEmpty) 'v$_version',
+          _request == null ? '检查更新' : '检查中…',
+        ].join('  ·  ')),
       ),
     );
+  }
+}
 
+class _UpdateDialog extends StatefulWidget {
+  const _UpdateDialog({
+    required this.currentVersion,
+    required this.release,
+    required this.createService,
+  });
+
+  final String currentVersion;
+  final UpdateRelease release;
+  final UpdateService Function() createService;
+
+  @override
+  State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  UpdateService? _download;
+  int _received = 0;
+  int _total = 0;
+  String? _error;
+  File? _verified;
+  bool _opening = false;
+
+  void _cancel() {
+    _download?.cancel();
+    _download = null;
+  }
+
+  @override
+  void dispose() {
+    _cancel();
+    super.dispose();
+  }
+
+  bool _active(UpdateService task) =>
+      mounted && _download == task && ModalRoute.isCurrentOf(context) == true;
+
+  Future<void> _browser() async {
+    _cancel();
+    setState(() => _opening = true);
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
-      final req = await client.getUrl(Uri.parse(apkUrl));
-      final res = await req.close();
-      if (res.statusCode != 200) {
-        throw Exception('下载失败 HTTP ${res.statusCode}');
+      final opened = await launchUrl(widget.release.apkUrl,
+          mode: LaunchMode.externalApplication);
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) return;
+      if (!opened) throw const FormatException();
+      if (!widget.release.force) Navigator.pop(context);
+    } catch (_) {
+      if (mounted) setState(() => _error = '无法打开浏览器，请使用应用内更新');
+    } finally {
+      if (mounted) setState(() => _opening = false);
+    }
+  }
+
+  Future<void> _install() async {
+    final release = widget.release;
+    final task = widget.createService();
+    setState(() {
+      _download = task;
+      _error = null;
+      _received = 0;
+      _total = release.sizeBytes;
+    });
+    try {
+      var file = _verified;
+      if (file == null || !await file.exists()) {
+        final directory = await getTemporaryDirectory();
+        if (!_active(task)) return;
+        file = await task.download(release, directory, (received, total) {
+          if (!_active(task)) return;
+          setState(() {
+            _received = received;
+            _total = total;
+          });
+        });
       }
-      if (res.contentLength > 0) total = res.contentLength;
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/pok-$versionName.apk');
-      final sink = file.openWrite();
-      received = 0;
-      await for (final chunk in res) {
-        sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          progress = received / total;
-        }
-        setDlg?.call(() {});
+      if (!_active(task)) return;
+      final valid = await const MethodChannel('pok/update')
+          .invokeMethod<bool>('verifyApk', {
+        'path': file.path,
+        'versionCode': release.versionCode,
+      });
+      if (!_active(task)) return;
+      if (valid != true) {
+        _verified = null;
+        await file.delete();
+        throw const FormatException('安装包签名或版本不符，请重新下载');
       }
-      await sink.close();
-      client.close(force: true);
-      if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
-      final result = await OpenFilex.open(
-        file.path,
-        type: 'application/vnd.android.package-archive',
-      );
-      if (result.type != ResultType.done && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('请允许安装未知应用后重试：${result.message}')),
-        );
+      _verified = file;
+      setState(() => _opening = true);
+      final result = await OpenFilex.open(file.path,
+          type: 'application/vnd.android.package-archive');
+      if (!_active(task)) return;
+      if (result.type != ResultType.done) {
+        _error = '请允许 POK 安装未知应用，然后重试安装';
       }
     } catch (e) {
-      if (context.mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('更新失败: $e')),
-        );
+      if (!_active(task)) return;
+      debugPrint('update install: $e');
+      _error = switch (e) {
+        FormatException() => e.message,
+        TimeoutException() => '下载超时，请检查网络后重试',
+        FileSystemException() => '无法保存安装包，请检查可用空间',
+        _ => _verified == null ? '更新失败，请检查网络后重试' : '无法打开安装程序，请重试',
+      };
+    } finally {
+      if (mounted && _download == task) {
+        setState(() {
+          _download = null;
+          _opening = false;
+        });
       }
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final release = widget.release;
+    final busy = _download != null;
+    final progress = _total > 0 ? (_received / _total).clamp(0.0, 1.0) : null;
+    return PopScope(
+      canPop: !release.force,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _cancel();
+      },
+      child: AlertDialog(
+        backgroundColor: const Color(0xFF152F24),
+        scrollable: true,
+        title: Text('发现新版本 v${release.versionName}',
+            style: const TextStyle(color: _gold, fontWeight: FontWeight.w700)),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+                [
+                  '当前 v${widget.currentVersion}',
+                  if (release.sizeBytes > 0) _formatBytes(release.sizeBytes),
+                ].join('  ·  '),
+                style: const TextStyle(color: Colors.white70)),
+            if (release.notes.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(release.notes, style: const TextStyle(height: 1.5)),
+            ],
+            if (busy) ...[
+              const SizedBox(height: 18),
+              LinearProgressIndicator(value: progress, color: _gold),
+              const SizedBox(height: 8),
+              Text(_opening
+                  ? '正在打开安装程序…'
+                  : progress == 1
+                      ? '正在校验安装包…'
+                      : progress == null
+                          ? '正在下载  ${_formatBytes(_received)}'
+                          : '${(progress * 100).floor()}%  ·  ${_formatBytes(_received)} / ${_formatBytes(_total)}'),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!, style: const TextStyle(color: Color(0xFFFFAA92))),
+            ] else if (_verified != null && !busy) ...[
+              const SizedBox(height: 12),
+              const Text('安装包已校验。如系统要求授权，允许安装后可直接重试。'),
+            ],
+          ],
+        ),
+        actions: [
+          if (!release.force || busy)
+            TextButton(
+              onPressed: _opening
+                  ? null
+                  : () {
+                      _cancel();
+                      if (release.force) {
+                        setState(() {});
+                      } else {
+                        Navigator.pop(context);
+                      }
+                    },
+              child: Text(
+                  busy
+                      ? '取消下载'
+                      : _verified != null
+                          ? '关闭'
+                          : '稍后',
+                  style: const TextStyle(color: Colors.white70)),
+            ),
+          TextButton(
+            onPressed: _opening ? null : _browser,
+            child: Text(busy ? '改用浏览器下载' : '浏览器下载',
+                style: const TextStyle(color: _gold)),
+          ),
+          if (!busy)
+            FilledButton(
+              style: FilledButton.styleFrom(
+                  backgroundColor: _gold,
+                  foregroundColor: const Color(0xFF152016)),
+              onPressed: _opening ? null : _install,
+              child: Text(_verified != null
+                  ? '重新安装'
+                  : _error != null
+                      ? '重试下载'
+                      : '应用内更新'),
+            ),
+        ],
+      ),
+    );
   }
 }

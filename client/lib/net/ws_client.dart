@@ -20,7 +20,8 @@ class PokClient extends ChangeNotifier {
   Timer? _pingTimer;
   Timer? _reconnectTimer;
   bool _intentionalClose = false;
-  bool _connecting = false;
+  Future<void>? _connection;
+  Timer? _roomListTimer;
   bool _reconnecting = false;
   int _reconnectAttempt = 0;
 
@@ -48,22 +49,25 @@ class PokClient extends ChangeNotifier {
   /// 主动离开房间后忽略迟到的 room_state，防止大厅/牌桌来回跳
   bool _ignoreRoomState = false;
 
-  Future<void> connect([String? host]) async {
-    _connecting = true;
+  Future<void> connect([String? host]) {
+    // 手动进房和切回前台可能同时触发连接，复用同一次握手。
+    return _connection ??= _open(host).whenComplete(() {
+      _connection = null;
+      if (!connected && _reconnecting) _scheduleReconnect('connect-fail');
+    });
+  }
+
+  Future<void> _open(String? host) async {
+    _intentionalClose = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     await disconnect(keepSession: true, stopAutoReconnect: false);
-    _intentionalClose = false;
+    if (_intentionalClose) return;
     lastError = null;
     reconnectConflict = null;
 
-    var url = (host ??
-            (serverUrl.isNotEmpty
-                ? serverUrl
-                    .replaceFirst(RegExp(r'^wss?://'), '')
-                    .replaceFirst(RegExp(r'/ws$'), '')
-                : kDefaultServerHost))
-        .trim();
+    var url =
+        (host ?? (serverUrl.isEmpty ? kDefaultServerHost : serverUrl)).trim();
     if (!url.startsWith('ws://') && !url.startsWith('wss://')) {
       if (!url.contains('/')) {
         url = 'ws://$url/ws';
@@ -82,6 +86,10 @@ class PokClient extends ChangeNotifier {
         onTimeout: () =>
             throw TimeoutException('连接超时：请确认手机网络能访问服务器 18080'),
       );
+      if (_intentionalClose) {
+        await socket.close();
+        return;
+      }
       _channel = IOWebSocketChannel(socket);
       connected = true;
       _reconnectAttempt = 0;
@@ -92,15 +100,15 @@ class PokClient extends ChangeNotifier {
         onError: (e) {
           lastError = '连接错误: $e';
           connected = false;
+          _stopRoomListLoading();
           notifyListeners();
           _scheduleReconnect('error');
         },
         onDone: () {
           connected = false;
+          _stopRoomListLoading();
           notifyListeners();
-          if (!_intentionalClose && !_connecting) {
-            _scheduleReconnect('done');
-          }
+          _scheduleReconnect('done');
         },
       );
 
@@ -108,22 +116,20 @@ class PokClient extends ChangeNotifier {
         send({'type': 'ping'});
       });
 
-      // 每次连上后把本机自定义头像重新挂到当前会话
-      unawaited(syncCustomAvatarToServer());
+      // 每次连接只同步一次头像，随后再发送创建/加入请求。
+      await syncCustomAvatarToServer();
     } catch (e) {
-      lastError = '无法连接服务器: $e';
+      if (_intentionalClose) return;
+      if (!_reconnecting) lastError = '无法连接服务器: $e';
       connected = false;
       notifyListeners();
-      if (!_intentionalClose) _scheduleReconnect('connect-fail');
-    } finally {
-      _connecting = false;
     }
   }
 
   void _scheduleReconnect(String reason) {
     if (!autoReconnect ||
         _intentionalClose ||
-        _connecting ||
+        _connection != null ||
         _reconnectTimer != null) {
       return;
     }
@@ -138,7 +144,10 @@ class PokClient extends ChangeNotifier {
 
   /// 切回前台 / 掉线后自动重连；若曾在房间则尝试房间重连
   Future<void> tryAutoReconnect() async {
-    if (!autoReconnect || _intentionalClose || _reconnecting || _connecting) {
+    if (!autoReconnect ||
+        _intentionalClose ||
+        _reconnecting ||
+        _connection != null) {
       return;
     }
     if (connected) return;
@@ -147,10 +156,14 @@ class PokClient extends ChangeNotifier {
       await connect();
       if (!connected) return;
       final name = LocalPrefs.instance.nickname;
-      final code = LocalPrefs.instance.lastRoomCode;
-      final wantRoom = room != null || (playerId != null && code.isNotEmpty);
-      if (wantRoom && name.isNotEmpty && code.isNotEmpty) {
-        reconnectRoom(code, name);
+      // 大厅里记住的房号仅用于预填，不能据此自动回座。
+      final activeRoom = room;
+      if (activeRoom != null && name.isNotEmpty) {
+        if (activeRoom.isSpectator) {
+          spectateRoom(activeRoom.roomCode, name);
+        } else {
+          reconnectRoom(activeRoom.roomCode, name);
+        }
       } else {
         listRooms();
       }
@@ -170,6 +183,7 @@ class PokClient extends ChangeNotifier {
     }
     _pingTimer?.cancel();
     _pingTimer = null;
+    _stopRoomListLoading();
     await _sub?.cancel();
     _sub = null;
     try {
@@ -224,14 +238,31 @@ class PokClient extends ChangeNotifier {
   void sitDown() => send({'type': 'sit_down'});
 
   void listRooms() {
+    if (!connected) {
+      _stopRoomListLoading();
+      unawaited(tryAutoReconnect());
+      return;
+    }
+    if (roomListLoading) return;
     roomListLoading = true;
+    _roomListTimer = Timer(const Duration(seconds: 10), () {
+      _stopRoomListLoading();
+      lastError = '获取房间列表超时，请重试';
+      notifyListeners();
+    });
     notifyListeners();
     send({'type': 'list_rooms'});
   }
 
+  void _stopRoomListLoading() {
+    _roomListTimer?.cancel();
+    _roomListTimer = null;
+    roomListLoading = false;
+  }
+
   void clearRoomList() {
     roomList = [];
-    roomListLoading = false;
+    _stopRoomListLoading();
     notifyListeners();
   }
 
@@ -251,10 +282,40 @@ class PokClient extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 等待这次进房请求的结果。错误和顶号确认由大厅在请求结束后统一展示。
+  Future<void> waitForRoom() async {
+    final done = Completer<void>();
+    void check() {
+      if (done.isCompleted) return;
+      if (room != null ||
+          lastError != null ||
+          reconnectConflict != null ||
+          !connected) {
+        done.complete();
+      }
+    }
+
+    addListener(check);
+    try {
+      check();
+      await done.future.timeout(const Duration(seconds: 12));
+      if (!connected && lastError == null && kickMessage == null) {
+        throw Exception('连接已断开，请重新进房');
+      }
+    } on TimeoutException {
+      // 不让迟到的 room_state 被下一次进房请求误用。
+      leaveRoom();
+      throw Exception('进房超时，请检查网络');
+    } finally {
+      removeListener(check);
+    }
+  }
+
   void leaveRoom() {
     // 主动离开后忽略迟到的 room_state，避免大厅↔牌桌来回跳
     _ignoreRoomState = true;
     send({'type': 'leave_room'});
+    playerId = null;
     room = null;
     lastHandResult = null;
     liveChat.clear();
@@ -262,6 +323,7 @@ class PokClient extends ChangeNotifier {
   }
 
   void _allowRoomState() {
+    _stopRoomListLoading();
     _ignoreRoomState = false;
   }
 
@@ -385,6 +447,7 @@ class PokClient extends ChangeNotifier {
           _reconnectTimer?.cancel();
           _reconnectTimer = null;
           kickMessage = data['message'] as String? ?? '你已被顶号下线';
+          playerId = null;
           room = null;
           connected = false;
           notifyListeners();
@@ -401,12 +464,13 @@ class PokClient extends ChangeNotifier {
           roomList = (data['rooms'] as List? ?? [])
               .map((e) => RoomListItem.fromJson(e as JsonMap))
               .toList();
-          roomListLoading = false;
+          _stopRoomListLoading();
           notifyListeners();
           break;
         case 'room_created':
         case 'joined':
         case 'reconnected':
+          if (_ignoreRoomState) break;
           playerId = data['playerId'] as String?;
           reconnectConflict = null;
           notifyListeners();

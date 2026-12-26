@@ -1,8 +1,9 @@
 {
-    "force":  false,
-    "versionName":  "1.4.10",
-    "versionCode":  18,
-    "sizeBytes":  109894676,
-    "notes":  "机器人名字已更换为资本家、土豪、庄家、投资人、大亨",
-    "apkUrl":  "http://121.4.17.252:18080/app/pok-release.apk"
+  "force": false,
+  "versionName": "1.4.11",
+  "versionCode": 19,
+  "sizeBytes": 59839196,
+  "sha256": "ccd606e42754d0f1550fa9d12649302349ef8cacaa3952f3d35f3f4dd66db697",
+  "notes": "安装包缩小约 46%。断线后会继续尝试重连，观战也能恢复。修复进房失败后重复提示超时的问题。大厅底部新增检查更新，支持取消下载和安装包校验。",
+  "apkUrl": "http://121.4.17.252:18080/app/pok-release.apk?v=19"
 }

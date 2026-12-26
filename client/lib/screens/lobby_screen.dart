@@ -42,9 +42,6 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
     _nameCtrl.addListener(_onNameChanged);
     _roomCtrl.addListener(_onRoomChanged);
     _loadPrefs();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(AppUpdate.check(context));
-    });
   }
 
   @override
@@ -87,7 +84,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _onClient() async {
-    if (!mounted) return;
+    // 进房等待器必须先看到响应，再由这里消费错误或顶号确认。
+    if (!mounted || _busy) return;
 
     if (widget.client.kickMessage != null) {
       final msg = widget.client.kickMessage!;
@@ -120,11 +118,10 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
           ],
         ),
       );
-      if (ok == true) {
+      if (mounted && ok == true) {
         await _run(() async {
           await _ensureConnected();
           widget.client.reconnectRoom(c.roomCode, c.name, force: true);
-          await _waitRoom();
         });
       }
       return;
@@ -135,7 +132,6 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
         SnackBar(content: Text(widget.client.lastError!)),
       );
       widget.client.clearError();
-      setState(() => _busy = false);
     } else {
       setState(() {});
     }
@@ -169,49 +165,38 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _ensureConnected() async {
-    if (widget.client.connected) {
-      await widget.client.syncCustomAvatarToServer();
-      return;
-    }
+    if (widget.client.connected) return;
     await widget.client.connect();
+    if (!mounted) throw Exception('已退出大厅');
     if (!widget.client.connected) {
-      throw Exception(widget.client.lastError ?? '连接失败');
+      final error = widget.client.lastError ?? '连接失败';
+      widget.client.clearError();
+      throw Exception(error);
     }
-    await widget.client.syncCustomAvatarToServer();
   }
 
-  Future<void> _waitRoom() async {
-    final c = Completer<void>();
-    void listener() {
-      if (widget.client.room != null ||
-          widget.client.lastError != null ||
-          widget.client.reconnectConflict != null) {
-        if (!c.isCompleted) c.complete();
-      }
-    }
-
-    widget.client.addListener(listener);
-    try {
-      await c.future.timeout(const Duration(seconds: 12));
-    } on TimeoutException {
-      throw Exception('进房超时，请检查网络');
-    } finally {
-      widget.client.removeListener(listener);
-    }
-    if (widget.client.reconnectConflict != null) return;
-    if (widget.client.lastError != null) {
-      throw Exception(widget.client.lastError);
-    }
+  void _finishRequest() {
+    if (!mounted) return;
+    setState(() => _busy = false);
+    unawaited(_onClient());
   }
 
   Future<void> _run(Future<void> Function() job) async {
+    if (_busy || !mounted) return;
     setState(() {
       _busy = true;
       _expectingTable = true;
     });
     try {
-      await Sfx.instance.click();
+      unawaited(Sfx.instance.click());
       await job();
+      if (!mounted) return;
+      await widget.client.waitForRoom();
+      if (!mounted ||
+          widget.client.lastError != null ||
+          widget.client.reconnectConflict != null) {
+        return;
+      }
       await _enterTableIfReady();
     } catch (e) {
       if (mounted) {
@@ -219,18 +204,20 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
       }
     } finally {
       _expectingTable = false;
-      if (mounted) setState(() => _busy = false);
+      _finishRequest();
     }
   }
 
   Future<void> _showOnlineRooms() async {
+    if (_busy) return;
     if (_nameCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('请先填写昵称')),
       );
       return;
     }
-    await Sfx.instance.click();
+    setState(() => _busy = true);
+    unawaited(Sfx.instance.click());
     try {
       await _ensureConnected();
     } catch (e) {
@@ -238,10 +225,12 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
       }
       return;
+    } finally {
+      _finishRequest();
     }
 
-    widget.client.listRooms();
     if (!mounted) return;
+    widget.client.listRooms();
 
     await showModalBottomSheet<void>(
       context: context,
@@ -356,7 +345,6 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
             await _ensureConnected();
             // 服务端按昵称自动：重连 / 入座 / 观战
             widget.client.joinRoom(r.roomCode, _nameCtrl.text.trim());
-            await _waitRoom();
           });
         },
         child: Padding(
@@ -420,7 +408,8 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _pickAvatar() async {
-    await Sfx.instance.click();
+    if (_busy) return;
+    unawaited(Sfx.instance.click());
     final id = await showAvatarPicker(
       context,
       widget.client.avatarId,
@@ -434,7 +423,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
         }
       },
     );
-    if (id != null) {
+    if (mounted && id != null) {
       widget.client.setAvatar(id);
       LocalPrefs.instance.avatarId = id;
       setState(() {});
@@ -544,7 +533,6 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                               bigBlind: int.tryParse(_bbCtrl.text),
                               maxRaise: int.tryParse(_maxRaiseCtrl.text),
                             );
-                            await _waitRoom();
                           }),
                   style: _primaryBtn(),
                   child: Text(_busy ? '连接中…' : '创建房间'),
@@ -565,7 +553,6 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                               _roomCtrl.text.trim(),
                               _nameCtrl.text.trim(),
                             );
-                            await _waitRoom();
                           }),
                   style: _outlineBtn(),
                   child: const Text('加入房间'),
@@ -586,6 +573,7 @@ class _LobbyScreenState extends State<LobbyScreen> with WidgetsBindingObserver {
                     fontSize: 12,
                   ),
                 ),
+                AppUpdateButton(enabled: !_busy),
               ],
             ),
           ),
